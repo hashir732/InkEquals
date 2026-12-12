@@ -352,6 +352,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Save one test crop of the area left of the cursor, then exit")
     parser.add_argument("--enabled", action="store_true",
                         help="Start armed (overrides start_enabled)")
+    parser.add_argument("--self-test", action="store_true",
+                        help="Read and solve a built-in test equation, log the result, then exit")
     args = parser.parse_args(argv)
 
     config = state_module.load_config(args.config)
@@ -363,15 +365,70 @@ def main(argv: list[str] | None = None) -> int:
         return diagnose(config)
     if args.capture_test:
         return capture_test(config)
+    if args.self_test:
+        return self_test(config)
 
     if sys.platform != "win32":
         log.error("InkEquals targets Windows (OneNote UWP). Current platform: %s", sys.platform)
         return 2
+    if not claim_single_instance():
+        log.info("InkEquals is already running; this copy exits.")
+        return 0
 
     log.info("DPI awareness: %s", capture.enable_dpi_awareness())
     app = InkEquals(config)
     app.run()
     return 0
+
+
+_instance_mutex = None
+
+
+def claim_single_instance() -> bool:
+    """False when another InkEquals is already running (two would fight over the pen)."""
+    global _instance_mutex
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        _instance_mutex = kernel32.CreateMutexW(None, False, "Local\\InkEqualsSingleInstance")
+        return kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+    except Exception:  # pragma: no cover - never block startup over this check
+        return True
+
+
+def self_test(config: dict) -> int:
+    """Draw '2x + 6 = 14 =' in memory, read and solve it, and log the answer.
+
+    Proves a packaged build has working OCR and maths without a screen or pen.
+    Returns 0 when the answer is 'x = 4'.
+    """
+    import io
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    started = time.monotonic()
+    image = Image.new("RGB", (750, 240), "white")
+    draw = ImageDraw.Draw(image)
+    text = "2x + 6 = 14 ="
+    try:
+        font = ImageFont.truetype("C:/Windows/Fonts/segoesc.ttf", 44)
+    except OSError:
+        font = ImageFont.load_default(44)
+    draw.text((740 - draw.textlength(text, font=font), 100), text, fill=(20, 20, 20), font=font)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    try:
+        result = Solver(config).solve_png(buffer.getvalue())
+    except SolverError as exc:
+        log.error("Self-test failed: %s", exc)
+        print(f"SELF-TEST FAILED: {exc}")
+        return 1
+    passed = result.ok and result.answer == "x = 4"
+    message = (f"SELF-TEST {'PASSED' if passed else 'FAILED'}: read {result.equation!r}, "
+               f"answer {result.answer!r} in {time.monotonic() - started:.1f}s")
+    (log.info if passed else log.error)(message)
+    print(message)
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
