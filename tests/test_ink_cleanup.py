@@ -135,6 +135,16 @@ def test_drawn_equals_is_found_even_when_the_pen_position_is_off():
     assert abs(found[0] - 700) <= 2 and abs(found[1] - 109) <= 2
 
 
+def test_tightly_written_equals_is_found():
+    from ink_cleanup import locate_equals
+    rgb = page()
+    stroke(rgb, 100, 600, 30, 4)
+    stroke(rgb, 104, 680, 4, 18)                 # bars 9 px apart, centre to centre
+    stroke(rgb, 113, 682, 4, 16)
+    found = locate_equals(rgb, (699, 115))
+    assert found is not None and abs(found[0] - 697) <= 2 and abs(found[1] - 110) <= 2
+
+
 def test_no_equals_means_no_location():
     from ink_cleanup import locate_equals
     rgb = page()

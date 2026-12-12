@@ -244,7 +244,11 @@ def locate_equals(rgb: np.ndarray, focus: tuple[int, int]) -> tuple[int, int] | 
     mask = ink_strength(rgb) > INK_THRESHOLD
     if not mask.any():
         return None
-    _, blobs = find_blobs(mask)
+    # No dilation here: a tightly written '=' (bars ~9 px apart) would merge into one blob.
+    labels, _count = ndimage.label(mask, structure=np.ones((3, 3), dtype=bool))
+    blobs = [Blob(i, box[0].start, box[0].stop, box[1].start, box[1].stop,
+                  int((labels[box] == i).sum()))
+             for i, box in enumerate(ndimage.find_objects(labels), start=1) if box is not None]
     fx, fy = focus
     bars = [b for b in blobs if b.is_bar and abs(b.right - fx) <= 90 and abs(b.cy - fy) <= 70]
     best = None
@@ -254,7 +258,7 @@ def locate_equals(rgb: np.ndarray, focus: tuple[int, int]) -> tuple[int, int] | 
             overlap = min(first.right, second.right) - max(first.left, second.left)
             similar = min(first.width, second.width) >= 0.5 * max(first.width, second.width)
             if 4 <= gap <= 40 and overlap > 0 and similar:
-                right = max(first.right, second.right) - 2   # undo the 2 px dilation
+                right = max(first.right, second.right) - 1   # last ink column
                 middle = (first.cy + second.cy) / 2
                 distance = abs(right - fx) + abs(middle - fy)
                 if best is None or distance < best[0]:
