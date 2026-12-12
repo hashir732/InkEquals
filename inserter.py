@@ -1,0 +1,268 @@
+"""Put the answer back on the OneNote page next to the '=' sign.
+
+OneNote for Windows 10 exposes no local API, so insertion is done the way a
+human would do it: place the caret with a click, then paste.
+"""
+
+from __future__ import annotations
+
+import html
+import io
+import logging
+import time
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+try:  # pragma: no cover - Windows-only
+    import win32api
+    import win32clipboard
+    import win32con
+except ImportError:  # pragma: no cover
+    win32api = win32clipboard = win32con = None  # type: ignore[assignment]
+
+try:  # pragma: no cover
+    import pyperclip
+except ImportError:  # pragma: no cover
+    pyperclip = None  # type: ignore[assignment]
+
+try:  # pragma: no cover
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:  # pragma: no cover
+    Image = ImageDraw = ImageFont = None  # type: ignore[assignment]
+
+try:  # pragma: no cover
+    from pynput.keyboard import Controller as KeyboardController, Key
+    from pynput.mouse import Button, Controller as MouseController
+except ImportError:  # pragma: no cover
+    KeyboardController = MouseController = None  # type: ignore[assignment]
+    Button = Key = None  # type: ignore[assignment]
+
+
+#: Calibri proportions, as fractions of the font size (em).
+DIGIT_HEIGHT_EM = 0.64     # height of a digit
+DIGIT_TOP_EM = 0.11        # from the top of the text line down to the top of a digit
+#: Where OneNote puts pasted text relative to the click, in 96-DPI pixels:
+#: measured on a 150% screen, the text box starts 6.4 px below and the first
+#: glyph about 4 px left of the click point.
+BOX_TOP_PX = 6.4
+BOX_LEFT_PX = 4.0
+
+
+def html_clipboard(fragment: str) -> bytes:
+    """Wrap an HTML fragment in the Windows "HTML Format" clipboard header."""
+    header = ("Version:0.9\r\nStartHTML:{0:010d}\r\nEndHTML:{1:010d}\r\n"
+              "StartFragment:{2:010d}\r\nEndFragment:{3:010d}\r\n")
+    prefix = "<html><body><!--StartFragment-->"
+    suffix = "<!--EndFragment--></body></html>"
+    start_html = len(header.format(0, 0, 0, 0).encode("utf-8"))
+    start_fragment = start_html + len(prefix.encode("utf-8"))
+    end_fragment = start_fragment + len(fragment.encode("utf-8"))
+    end_html = end_fragment + len(suffix.encode("utf-8"))
+    return (header.format(start_html, end_html, start_fragment, end_fragment)
+            + prefix + fragment + suffix).encode("utf-8")
+
+
+class Inserter:
+    def __init__(self, config: dict[str, Any]) -> None:
+        self.cfg = config.get("inserter", {})
+        self._keyboard = KeyboardController() if KeyboardController else None
+        self._mouse = MouseController() if MouseController else None
+
+    # ------------------------------------------------------------------ layout
+    def font_size_pt(self, writing_px: float | None, dpi: int) -> float:
+        """Font size that makes the answer's digits as tall as the handwriting."""
+        size = self.cfg.get("font_size_pt", "auto")
+        low = float(self.cfg.get("min_font_pt", 11))
+        high = float(self.cfg.get("max_font_pt", 48))
+        if size != "auto":
+            return float(size)
+        if not writing_px:
+            return float(self.cfg.get("fallback_font_pt", 20))
+        zoom = float(self.cfg.get("page_zoom", 1.0)) or 1.0
+        em_px = writing_px / DIGIT_HEIGHT_EM * float(self.cfg.get("size_scale", 1.0))
+        points = em_px * 72.0 / dpi / zoom
+        return round(min(high, max(low, points)) * 2) / 2  # nearest half point
+
+    def click_point(self, anchor: tuple[int, int], points: float, dpi: int) -> tuple[int, int]:
+        """Where to click so the answer starts a small gap right of the '=' and its
+        digits are centred on *anchor*'s height (the middle of the '=')."""
+        scale = dpi / 96.0
+        zoom = float(self.cfg.get("page_zoom", 1.0)) or 1.0
+        em_px = points * dpi / 72.0 * zoom
+        x = anchor[0] + float(self.cfg.get("gap_em", 0.35)) * em_px + BOX_LEFT_PX * scale
+        y = anchor[1] - (BOX_TOP_PX * scale + (DIGIT_TOP_EM + DIGIT_HEIGHT_EM / 2) * em_px)
+        return (round(x + int(self.cfg.get("offset_x", 0))),
+                round(y + int(self.cfg.get("offset_y", 0))))
+
+    # ------------------------------------------------------------- public API
+    def insert(self, answer: str, anchor: tuple[int, int], output_mode: str = "text",
+               restore_to: tuple[int, int] | None = None,
+               writing_px: float | None = None, dpi: int = 96) -> bool:
+        """Paste *answer* just right of *anchor* (the middle of the '='). Returns success.
+
+        *writing_px* is the measured handwriting height, used to size the answer;
+        *dpi* is the OneNote window's DPI. *restore_to* is where the pointer goes
+        back to afterwards (default: *anchor*).
+        """
+        points = self.font_size_pt(writing_px, dpi)
+        target = self.click_point(anchor, points, dpi)
+        log.info("Pasting %r at %.1f pt, clicking %s (writing %s px, %d DPI)",
+                 answer, points, target, f"{writing_px:.0f}" if writing_px else "?", dpi)
+        original_cursor = restore_to if restore_to is not None else anchor
+        try:
+            if self.cfg.get("click_to_place_caret", True):
+                self._click(target)
+                time.sleep(int(self.cfg.get("post_click_delay_ms", 90)) / 1000.0)
+
+            if output_mode == "ink_image":
+                image = self._render_ink_image(answer, size_px=round(points * dpi / 72.0))
+                if image is None:
+                    log.warning("Ink-image rendering unavailable; pasting as text instead.")
+                    self._copy_text(answer, points)
+                else:
+                    self._copy_image(image)
+            else:
+                self._copy_text(answer, points)
+
+            time.sleep(int(self.cfg.get("pre_paste_delay_ms", 120)) / 1000.0)
+            self._paste()
+            return True
+        except Exception:
+            log.exception("Insertion failed")
+            return False
+        finally:
+            if self.cfg.get("restore_cursor", True):
+                try:
+                    self._move(original_cursor)
+                except Exception:  # pragma: no cover
+                    pass
+
+    # --------------------------------------------------------------- pointer
+    def _move(self, point: tuple[int, int]) -> None:
+        if win32api is not None:
+            win32api.SetCursorPos(point)
+        elif self._mouse is not None:
+            self._mouse.position = point
+        else:
+            raise RuntimeError("No pointer backend (install pywin32 or pynput)")
+
+    def _click(self, point: tuple[int, int]) -> None:
+        self._move(point)
+        time.sleep(0.02)
+        if win32api is not None and win32con is not None:
+            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            time.sleep(0.01)
+            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        elif self._mouse is not None and Button is not None:
+            self._mouse.click(Button.left)
+        else:
+            raise RuntimeError("No click backend (install pywin32 or pynput)")
+        log.debug("Placed caret at %s", point)
+
+    # ------------------------------------------------------------- clipboard
+    def _copy_text(self, text: str, points: float | None = None) -> None:
+        """Clipboard text; with *points*, also as HTML so OneNote keeps the size."""
+        if win32clipboard is None:
+            if pyperclip is None:
+                raise RuntimeError("No clipboard backend (install pyperclip or pywin32)")
+            pyperclip.copy(text)  # plain text only: OneNote's default size
+            return
+        html_format = win32clipboard.RegisterClipboardFormat("HTML Format")
+        family = html.escape(str(self.cfg.get("font_family", "Calibri")), quote=True)
+        fragment = (f'<span style="font-family:{family};font-size:{points:g}pt">'
+                    f"{html.escape(text)}</span>") if points else None
+
+        def _write() -> None:
+            win32clipboard.SetClipboardText(text, win32con.CF_UNICODETEXT)
+            if fragment is not None:
+                win32clipboard.SetClipboardData(html_format, html_clipboard(fragment))
+
+        self._with_clipboard(_write)
+
+    def _copy_image(self, image) -> None:
+        """Place the rendered answer on the clipboard as PNG (+ DIB fallback)."""
+        if win32clipboard is None:
+            raise RuntimeError("Image pasting requires pywin32")
+        png_buffer = io.BytesIO()
+        image.save(png_buffer, format="PNG")
+        png_data = png_buffer.getvalue()
+
+        # CF_DIB cannot carry alpha, so flatten a white copy for apps that
+        # only understand the legacy bitmap format.
+        flattened = Image.new("RGB", image.size, (255, 255, 255))
+        flattened.paste(image, mask=image.split()[-1] if image.mode == "RGBA" else None)
+        dib_buffer = io.BytesIO()
+        flattened.convert("RGB").save(dib_buffer, format="BMP")
+        dib_data = dib_buffer.getvalue()[14:]  # strip BITMAPFILEHEADER
+
+        png_format = win32clipboard.RegisterClipboardFormat("PNG")
+
+        def _write() -> None:
+            win32clipboard.SetClipboardData(png_format, png_data)
+            win32clipboard.SetClipboardData(win32con.CF_DIB, dib_data)
+
+        self._with_clipboard(_write)
+
+    @staticmethod
+    def _with_clipboard(action) -> None:
+        last_error: Exception | None = None
+        for _ in range(5):  # the clipboard is often briefly owned by another app
+            try:
+                win32clipboard.OpenClipboard()
+                try:
+                    win32clipboard.EmptyClipboard()
+                    action()
+                finally:
+                    win32clipboard.CloseClipboard()
+                return
+            except Exception as exc:  # pragma: no cover
+                last_error = exc
+                time.sleep(0.05)
+        raise RuntimeError(f"Could not write to clipboard: {last_error}")
+
+    # ----------------------------------------------------------------- paste
+    def _paste(self) -> None:
+        if self._keyboard is not None and Key is not None:
+            with self._keyboard.pressed(Key.ctrl):
+                self._keyboard.press("v")
+                self._keyboard.release("v")
+            return
+        if win32api is not None and win32con is not None:  # pragma: no cover
+            win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
+            win32api.keybd_event(ord("V"), 0, 0, 0)
+            win32api.keybd_event(ord("V"), 0, win32con.KEYEVENTF_KEYUP, 0)
+            win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
+            return
+        raise RuntimeError("No keyboard backend (install pynput or pywin32)")
+
+    # ------------------------------------------------------------ ink image
+    def _render_ink_image(self, text: str, size_px: int | None = None):
+        """Draw the answer in a handwriting font on a transparent canvas."""
+        if Image is None or ImageDraw is None:
+            return None
+        ink_cfg = self.cfg.get("ink_image", {})
+        size = int(size_px or ink_cfg.get("font_size", 44))
+        padding = int(ink_cfg.get("padding", 10))
+        color = tuple(ink_cfg.get("color", [20, 20, 20, 255]))
+        font = None
+        for candidate in (ink_cfg.get("font_path"), "C:/Windows/Fonts/segoesc.ttf",
+                          "C:/Windows/Fonts/ink free.ttf", "C:/Windows/Fonts/comic.ttf"):
+            if not candidate:
+                continue
+            try:
+                font = ImageFont.truetype(candidate, size)
+                break
+            except OSError:
+                continue
+        if font is None:
+            try:
+                font = ImageFont.load_default(size)
+            except Exception:  # pragma: no cover
+                font = ImageFont.load_default()
+
+        probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+        left, top, right, bottom = probe.textbbox((0, 0), text, font=font)
+        image = Image.new("RGBA", (right - left + padding * 2, bottom - top + padding * 2), (0, 0, 0, 0))
+        ImageDraw.Draw(image).text((padding - left, padding - top), text, font=font, fill=color)
+        return image
