@@ -113,6 +113,25 @@ def test_second_equation_far_left_is_dropped():
     assert clean.shape[1] < 200
 
 
+def test_raised_exponent_above_the_line_is_kept():
+    rgb = page()
+    stroke(rgb, 100, 640, 40, 20)                # base '2', y 100-140
+    stroke(rgb, 80, 664, 26, 14)                 # raised '2', y 80-106: mostly above the line
+    focus = draw_equals(rgb, 749, 125)
+    clean = clean_crop(rgb, focus, margin=0)
+    rows = ink_rows(clean)
+    assert rows[-1] - rows[0] >= 55              # exponent (80) to base bottom (140)
+
+
+def test_writing_on_the_next_line_is_not_a_subscript():
+    rgb = page()
+    stroke(rgb, 100, 640, 40, 20)                # base, y 100-140
+    stroke(rgb, 150, 664, 20, 14)                # next line's mark, starts below the base
+    focus = draw_equals(rgb, 749, 125)
+    clean = clean_crop(rgb, focus, margin=0)
+    assert clean.shape[0] <= 46                  # base (40) + 2 px border each side; with the mark it is ~70
+
+
 def test_answer_box_is_dropped():
     rgb = page()
     stroke(rgb, 60, 100, 3, 400)                   # box around earlier working

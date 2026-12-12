@@ -183,6 +183,25 @@ def select_equation(blobs: list[Blob], focus: tuple[int, int]) -> list[Blob]:
         if overlap >= 0.3 * b.height:
             chosen[b.label] = b
 
+    # 2b. Exponents and subscripts: a smaller piece just right of a character on
+    #     the line, overlapping its upper (x^2) or lower (v_0) half. A raised
+    #     '2' can sit almost entirely above the line, so step 2 alone misses it.
+    bases = [b for b in chosen.values() if not b.is_bar and b.label not in trigger]
+    for b in candidates:
+        if b.label in chosen or b.is_bar:
+            continue
+        for base in bases:
+            beside = base.left + 0.3 * base.width <= b.left <= base.right + 2 * d
+            if not beside or b.height > base.height:
+                continue
+            # must overlap the base's upper (or lower) half, not just sit near it:
+            # writing on the next line is close but does not overlap
+            raised = base.top <= b.bottom <= base.cy and b.top >= base.top - base.height
+            lowered = base.cy <= b.top <= base.bottom and b.bottom <= base.bottom + base.height
+            if raised or lowered:
+                chosen[b.label] = b
+                break
+
     # 3. Fractions: a bar on the line with writing both above and below it
     #    (the '=' just drawn and minus signs have nothing on one side). Take
     #    the numerator and denominator, and the rest of their rows (nested too).
