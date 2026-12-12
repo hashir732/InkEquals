@@ -63,6 +63,16 @@ def test_nudges_are_added():
     assert nudged == (base[0] + 5, base[1] - 3)
 
 
+def test_absolute_click_coordinates_cover_the_virtual_desktop():
+    from inserter import absolute_coordinates
+    screen = (0, 0, 1920, 1080)
+    assert absolute_coordinates((0, 0), screen) == (0, 0)
+    assert absolute_coordinates((1919, 1079), screen) == (65535, 65535)
+    assert absolute_coordinates((960, 540), screen) == (32785, 32798)   # 540 * 65535 / 1079
+    # a second monitor to the left shifts the origin
+    assert absolute_coordinates((-1920, 0), (-1920, 0, 3840, 1080)) == (0, 0)
+
+
 def test_html_clipboard_offsets_point_at_the_fragment():
     fragment = '<span style="font-size:22pt">x = 4</span>'
     data = html_clipboard(fragment)

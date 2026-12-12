@@ -6,6 +6,7 @@ human would do it: place the caret with a click, then paste.
 
 from __future__ import annotations
 
+import ctypes
 import html
 import io
 import logging
@@ -61,6 +62,45 @@ def html_clipboard(fragment: str) -> bytes:
     end_html = end_fragment + len(suffix.encode("utf-8"))
     return (header.format(start_html, end_html, start_fragment, end_fragment)
             + prefix + fragment + suffix).encode("utf-8")
+
+
+def absolute_coordinates(point: tuple[int, int], virtual: tuple[int, int, int, int]) -> tuple[int, int]:
+    """Screen pixel -> SendInput's 0..65535 range over the whole virtual desktop.
+
+    *virtual* is (left, top, width, height) of the virtual screen.
+    """
+    left, top, width, height = virtual
+    x = round((point[0] - left) * 65535 / max(1, width - 1))
+    y = round((point[1] - top) * 65535 / max(1, height - 1))
+    return min(65535, max(0, x)), min(65535, max(0, y))
+
+
+def _send_absolute_click(point: tuple[int, int]) -> bool:
+    """Left click at *point* via one SendInput batch. False if unavailable."""
+    if not hasattr(ctypes, "windll"):
+        return False
+    user32 = ctypes.windll.user32
+    virtual = tuple(user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))  # SM_*VIRTUALSCREEN
+    x, y = absolute_coordinates(point, virtual)
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long), ("mouseData", ctypes.c_ulong),
+                    ("dwFlags", ctypes.c_ulong), ("time", ctypes.c_ulong),
+                    ("dwExtraInfo", ctypes.c_size_t)]
+
+    class INPUT(ctypes.Structure):
+        class _U(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("_pad", ctypes.c_byte * 32)]
+        _anonymous_ = ("u",)
+        _fields_ = [("type", ctypes.c_ulong), ("u", _U)]
+
+    move, down, up, absolute, virtual_desk = 0x0001, 0x0002, 0x0004, 0x8000, 0x4000
+    events = (INPUT * 3)()
+    for event, flags in zip(events, (move, down, up)):
+        event.type = 0  # INPUT_MOUSE
+        event.mi = MOUSEINPUT(x, y, 0, flags | move | absolute | virtual_desk, 0, 0)
+    sent = user32.SendInput(3, ctypes.byref(events), ctypes.sizeof(INPUT))
+    return sent == 3
 
 
 class Inserter:
@@ -148,17 +188,23 @@ class Inserter:
             raise RuntimeError("No pointer backend (install pywin32 or pynput)")
 
     def _click(self, point: tuple[int, int]) -> None:
-        self._move(point)
+        """Click exactly at *point*, even while a pen hovers over the screen.
+
+        Moving the pointer and then pressing the button is not enough: a
+        hovering pen moves the pointer in between, and the click lands under
+        the pen. The press and release are sent as one SendInput batch that
+        carries the absolute position in every event.
+        """
+        if _send_absolute_click(point):
+            log.debug("Placed caret at %s", point)
+            return
+        self._move(point)  # fallback: not Windows, or SendInput refused
         time.sleep(0.02)
-        if win32api is not None and win32con is not None:
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-            time.sleep(0.01)
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-        elif self._mouse is not None and Button is not None:
+        if self._mouse is not None and Button is not None:
             self._mouse.click(Button.left)
         else:
-            raise RuntimeError("No click backend (install pywin32 or pynput)")
-        log.debug("Placed caret at %s", point)
+            raise RuntimeError("No click backend (install pynput)")
+        log.debug("Placed caret at %s (fallback click)", point)
 
     # ------------------------------------------------------------- clipboard
     def _copy_text(self, text: str, points: float | None = None) -> None:
