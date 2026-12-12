@@ -231,6 +231,37 @@ def select_equation(blobs: list[Blob], focus: tuple[int, int]) -> list[Blob]:
     return kept
 
 
+def locate_equals(rgb: np.ndarray, focus: tuple[int, int]) -> tuple[int, int] | None:
+    """Where the '=' near *focus* is actually drawn: (right edge, vertical middle).
+
+    The pen's reported position can sit tens of pixels away from the ink
+    OneNote draws, so the paste is aligned to the ink found in the screenshot.
+    Searches a little wider than the trigger search, because of that offset.
+    None when no '=' is found.
+    """
+    if ndimage is None:
+        return None
+    mask = ink_strength(rgb) > INK_THRESHOLD
+    if not mask.any():
+        return None
+    _, blobs = find_blobs(mask)
+    fx, fy = focus
+    bars = [b for b in blobs if b.is_bar and abs(b.right - fx) <= 90 and abs(b.cy - fy) <= 70]
+    best = None
+    for i, first in enumerate(bars):
+        for second in bars[i + 1:]:
+            gap = abs(first.cy - second.cy)
+            overlap = min(first.right, second.right) - max(first.left, second.left)
+            similar = min(first.width, second.width) >= 0.5 * max(first.width, second.width)
+            if 4 <= gap <= 40 and overlap > 0 and similar:
+                right = max(first.right, second.right) - 2   # undo the 2 px dilation
+                middle = (first.cy + second.cy) / 2
+                distance = abs(right - fx) + abs(middle - fy)
+                if best is None or distance < best[0]:
+                    best = (distance, right, round(middle))
+    return None if best is None else (best[1], best[2])
+
+
 def measure_writing_height(rgb: np.ndarray, focus: tuple[int, int] | None = None) -> float | None:
     """Typical height in pixels of the handwritten characters on the '=' line.
 

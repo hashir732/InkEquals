@@ -31,21 +31,24 @@ except ImportError:  # pragma: no cover
     keyboard = None  # type: ignore[assignment]
 
 
-def measure_writing(png: bytes, focus: tuple[int, int]) -> float | None:
-    """Handwriting height on the '=' line, to paste the answer at the same size."""
+def measure_layout(png: bytes, focus: tuple[int, int]) -> tuple[float | None, tuple[int, int] | None]:
+    """From the screenshot: the handwriting height (to size the answer) and where
+    the '=' is actually drawn, as (right, middle) inside the crop (to place it)."""
     try:
         import io
 
         import numpy as np
         from PIL import Image
 
-        from ink_cleanup import measure_writing_height
+        from ink_cleanup import locate_equals, measure_writing_height
         with Image.open(io.BytesIO(png)) as image:
             rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
-        return measure_writing_height(rgb, focus)
-    except Exception:  # sizing is cosmetic: never let it block the paste
+        located = locate_equals(rgb, focus)
+        # measure around the real '=' when it was found: the band is narrow
+        return measure_writing_height(rgb, located or focus), located
+    except Exception:  # layout is cosmetic: never let it block the paste
         log.debug("Could not measure the handwriting", exc_info=True)
-        return None
+        return None, None
 
 
 class WindowGate:
@@ -174,8 +177,16 @@ class InkEquals:
             png, box, point = capture.capture_left_of_cursor(self.config.get("capture", {}), point)
             focus = (point[0] - box[0], point[1] - box[1])  # the '=' inside the crop
             result = self.solver.solve_png(png, focus)
-            writing_px = measure_writing(png, focus)
+            writing_px, located = measure_layout(png, focus)
             del png  # the screenshot lived in memory only; drop it as soon as it is read
+            drawn_equals = None
+            if located is not None:
+                # The pen can report positions tens of pixels away from the ink
+                # OneNote draws; align the answer to the ink in the screenshot.
+                drawn_equals = (box[0] + located[0], box[1] + located[1])
+                expected = anchor.paste_point if anchor is not None else point
+                log.info("'=' drawn at %s (pen reported %s, off by %+d, %+d px)", drawn_equals, expected,
+                         expected[0] - drawn_equals[0], expected[1] - drawn_equals[1])
             if (not result.ok and result.unknowns
                     and self.config.get("math", {}).get("read_definitions_above", True)):
                 # '1/2 m v^2 =' with m and v written further up the page
@@ -204,7 +215,7 @@ class InkEquals:
                     self.notifier.notify("InkEquals: solve failed", str(message)[:120])
                 return
             log.info("Read %r -> %r (%s)", result.equation, result.answer, result.kind)
-            paste_at = anchor.paste_point if anchor is not None else point
+            paste_at = drawn_equals or (anchor.paste_point if anchor is not None else point)
             inserted = self.inserter.insert(result.answer, paste_at, self.state.output_mode,
                                             restore_to=pointer, writing_px=writing_px,
                                             dpi=capture.window_dpi())

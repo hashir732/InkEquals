@@ -125,6 +125,23 @@ def test_answer_box_is_dropped():
     assert clean.shape[1] < 200
 
 
+def test_drawn_equals_is_found_even_when_the_pen_position_is_off():
+    from ink_cleanup import locate_equals
+    rgb = page()
+    stroke(rgb, 100, 600, 30, 4)
+    pen = draw_equals(rgb, 700, 115)             # bars end at x=700, middle y=109
+    found = locate_equals(rgb, (pen[0] + 20, pen[1] + 37))   # pen reports 20 right, 37 low
+    assert found is not None
+    assert abs(found[0] - 700) <= 2 and abs(found[1] - 109) <= 2
+
+
+def test_no_equals_means_no_location():
+    from ink_cleanup import locate_equals
+    rgb = page()
+    stroke(rgb, 100, 600, 30, 4)
+    assert locate_equals(rgb, (749, 115)) is None
+
+
 def test_coloured_ink_on_light_page_also_works():
     rgb = np.full((240, 750, 3), 255, dtype=np.uint8)
     stroke(rgb, 100, 600, 30, 4, PINK)
