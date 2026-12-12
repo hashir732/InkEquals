@@ -11,6 +11,7 @@ scipy>=1.11            # finds the separate pieces of ink to isolate the equatio
 onnxruntime>=1.18      # runs the offline OCR models on the CPU (no PyTorch needed)
 tokenizers>=0.19       # turns model output tokens back into LaTeX
 onnx>=1.16             # only for building the fast TexTeller decoder once, in download_models.py
+# To package the Windows app: pip install pyinstaller && python build_app.py
 sympy>=1.12            # local parsing, evaluation and equation solving
 antlr4-python3-runtime==4.11.*  # LaTeX parser backend required by sympy.parsing.latex
 winotify>=1.1.0        # native Windows toast notifications (optional)

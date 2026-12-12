@@ -69,7 +69,18 @@ Nothing is installed into OneNote, no notebook files are touched, and with the d
 
 ## Quickstart
 
-Requires **Windows 10/11**, **Python 3.10+** (3.13 or 3.14 recommended — brand-new series sometimes lack `pywin32` wheels), and **OneNote for Windows 10**.
+Requires **Windows 10/11** and **OneNote** (the Microsoft 365 desktop app or OneNote for Windows 10). To run from source or build the app you also need **Python 3.10+** (3.13 recommended).
+
+### Build the Windows app
+
+```powershell
+pip install pyinstaller
+python build_app.py
+```
+
+This makes `dist\InkEquals\` — a self-contained folder with **`InkEquals.exe`**, the OCR models and a `config.json`. Double-click `InkEquals.exe` to start it: no console window, just the on/off switch over OneNote and the tray icon. It needs no Python and no internet, so the whole folder can be copied to another Windows PC (about 1 GB). `InkEquals.exe --self-test` reads and solves a built-in test equation and writes the result to `inkequals.log` in that folder. Only one copy runs at a time.
+
+### Run from source
 
 **The fast way** — right-click `setup.ps1` → **Run with PowerShell** (or `powershell -ExecutionPolicy Bypass -File setup.ps1`). It checks your Python version, creates the virtual environment, installs the dependencies, creates `config.json`, downloads the offline OCR models (~420 MB, plus an optional 867 MB speed-up that is compressed to ~220 MB; once), and runs the diagnostics.
 
@@ -320,6 +331,7 @@ InkEquals/
 ├── notify.py            # toast with Tk corner-overlay fallback
 ├── tests/               # detector, cleanup, OCR, solver, paste layout, switch
 ├── setup.ps1            # one-shot Windows setup: venv, deps, config, models
+├── build_app.py         # packages dist\InkEquals\InkEquals.exe with PyInstaller
 ├── config.example.json
 ├── requirements.txt
 ├── LICENSE              # MIT
