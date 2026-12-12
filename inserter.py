@@ -40,12 +40,14 @@ except ImportError:  # pragma: no cover
     Button = Key = None  # type: ignore[assignment]
 
 
-#: Calibri proportions, as fractions of the font size (em).
-DIGIT_HEIGHT_EM = 0.64     # height of a digit
-DIGIT_TOP_EM = 0.11        # from the top of the text line down to the top of a digit
+#: Pasted Calibri in OneNote, as fractions of the font size (em). Measured on a
+#: real paste (29.5 pt at 144 DPI: the '9' was 30 px tall, its top 27 px below
+#: the click), not taken from the font's design metrics.
+DIGIT_HEIGHT_EM = 0.52     # height of a digit
+DIGIT_TOP_EM = 0.29        # from the top of the text line down to the top of a digit
 #: Where OneNote puts pasted text relative to the click, in 96-DPI pixels:
-#: measured on a 150% screen, the text box starts 6.4 px below and the first
-#: glyph about 4 px left of the click point.
+#: the text box starts 6.4 px below and the first glyph about 4 px left of the
+#: click point.
 BOX_TOP_PX = 6.4
 BOX_LEFT_PX = 4.0
 

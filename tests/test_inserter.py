@@ -50,11 +50,12 @@ def test_digits_are_centred_on_the_equals_sign():
     assert x > anchor[0]                      # to the right of the '='
 
 
-def test_click_offset_matches_the_measured_screenshot():
-    # At OneNote's default 11 pt on a 150% screen, the pasted digit's top sat
-    # 12 px below the click point.
-    em = 11 * 144 / 72
-    assert abs(BOX_TOP_PX * 1.5 + DIGIT_TOP_EM * em - 12) <= 1
+def test_layout_matches_the_measured_paste():
+    # A real paste at 29.5 pt on a 150% screen: the '9' was 30 px tall and its
+    # top sat 27 px below the click point.
+    em = 29.5 * 144 / 72
+    assert abs(BOX_TOP_PX * 1.5 + DIGIT_TOP_EM * em - 27) <= 1
+    assert abs(DIGIT_HEIGHT_EM * em - 30) <= 1
 
 
 def test_nudges_are_added():
