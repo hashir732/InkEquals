@@ -1,0 +1,16 @@
+# InkEquals - Windows only
+pynput>=1.7.6          # global hotkeys and stylus/mouse stroke tracking
+pystray>=0.19.5        # system tray icon and menu
+mss>=9.0.1             # fast multi-monitor screen capture
+Pillow>=10.2.0         # PNG encoding, tray icons, ink-image rendering
+pyperclip>=1.8.2       # clipboard text
+pywin32>=306           # foreground window, monitors, cursor, clipboard images
+requests>=2.31.0       # one-time model download (download_models.py)
+numpy>=1.26            # image preprocessing for the offline OCR models
+scipy>=1.11            # finds the separate pieces of ink to isolate the equation being solved
+onnxruntime>=1.18      # runs the offline OCR models on the CPU (no PyTorch needed)
+tokenizers>=0.19       # turns model output tokens back into LaTeX
+onnx>=1.16             # only for building the fast TexTeller decoder once, in download_models.py
+sympy>=1.12            # local parsing, evaluation and equation solving
+antlr4-python3-runtime==4.11.*  # LaTeX parser backend required by sympy.parsing.latex
+winotify>=1.1.0        # native Windows toast notifications (optional)

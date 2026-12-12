@@ -1,0 +1,115 @@
+{
+  "start_enabled": false,
+  "toggle_hotkey": "<ctrl>+8",
+  "solve_hotkey": "<f9>",
+  "trigger_mode": "auto_pen_up",
+  "output_mode": "text",
+  "cooldown_seconds": 2.0,
+  "status_switch": {
+    "enabled": true,
+    "only_over_onenote": true,
+    "opacity": 0.92,
+    "font_size": 11,
+    "top_px": 140,
+    "margin_px": 16
+  },
+  "notifications": {
+    "toast": true,
+    "overlay": true,
+    "overlay_ms": 1000,
+    "corner": "bottom_right",
+    "announce_results": true
+  },
+  "window_guard": {
+    "enabled": true,
+    "class_names": [
+      "ApplicationFrameWindow",
+      "Windows.UI.Core.CoreWindow",
+      "Framework::CFrame"
+    ],
+    "title_contains": [
+      "OneNote"
+    ]
+  },
+  "detector": {
+    "stroke_window_ms": 900,
+    "debounce_ms": 500,
+    "min_stroke_px": 8,
+    "max_stroke_px": 170,
+    "max_stroke_height_px": 26,
+    "max_aspect_ratio": 0.45,
+    "min_vertical_gap_px": 3,
+    "max_vertical_gap_px": 70,
+    "max_horizontal_offset_px": 55,
+    "max_stroke_duration_ms": 700
+  },
+  "capture": {
+    "pad_left": 750,
+    "pad_right": 0,
+    "pad_vertical": 120,
+    "debug_dir": "captures",
+    "look_above_px": 700,
+    "look_above_left_px": 1000,
+    "look_above_right_px": 400
+  },
+  "ocr": {
+    "local": {
+      "engines": [
+        "texteller",
+        "pix2text-mfr"
+      ],
+      "min_confidence": 0.7,
+      "restore_trailing_equals": true,
+      "cleanup": true,
+      "max_tokens": 160,
+      "threads": 0,
+      "models_dir": "models"
+    }
+  },
+  "math": {
+    "session_variables": true,
+    "read_definitions_above": true,
+    "answer_style": "decimal",
+    "float_precision": 6,
+    "max_solutions": 4,
+    "protected_symbols": [
+      "pi",
+      "e",
+      "E",
+      "I"
+    ],
+    "angle_unit": "degrees",
+    "latex_backend": "auto"
+  },
+  "inserter": {
+    "font_size_pt": "auto",
+    "size_scale": 1.0,
+    "min_font_pt": 11,
+    "max_font_pt": 48,
+    "fallback_font_pt": 20,
+    "font_family": "Calibri",
+    "page_zoom": 1.0,
+    "gap_em": 0.35,
+    "offset_x": 0,
+    "offset_y": 0,
+    "click_to_place_caret": true,
+    "pre_paste_delay_ms": 120,
+    "post_click_delay_ms": 90,
+    "restore_cursor": true,
+    "ink_image": {
+      "font_path": "C:/Windows/Fonts/segoesc.ttf",
+      "font_size": 44,
+      "color": [
+        20,
+        20,
+        20,
+        255
+      ],
+      "padding": 10
+    }
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "inkequals.log"
+  }
+}
