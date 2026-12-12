@@ -73,6 +73,63 @@ def test_absolute_click_coordinates_cover_the_virtual_desktop():
     assert absolute_coordinates((-1920, 0), (-1920, 0, 3840, 1080)) == (0, 0)
 
 
+def _caret_inserter(monkeypatch, grabs, tap_ok=True):
+    np = pytest.importorskip("numpy")
+    import inserter as mod
+    calls = {"undo": 0, "click": 0, "tap": 0}
+    sequence = list(grabs)
+    monkeypatch.setattr(mod, "grab_patch", lambda box: sequence.pop(0))
+    monkeypatch.setattr(mod, "_inject_touch_tap",
+                        lambda point: calls.__setitem__("tap", calls["tap"] + 1) or tap_ok)
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    ins = inserter()
+    monkeypatch.setattr(ins, "_undo", lambda: calls.__setitem__("undo", calls["undo"] + 1))
+    monkeypatch.setattr(ins, "_click", lambda point: calls.__setitem__("click", calls["click"] + 1))
+    return ins, calls, np
+
+
+def test_touch_tap_without_a_dot_never_presses_undo(monkeypatch):
+    np = pytest.importorskip("numpy")
+    blank = np.zeros((17, 17, 3), dtype=np.uint8)
+    ins, calls, _ = _caret_inserter(monkeypatch, [blank, blank.copy()])
+    ins._place_caret((500, 300))
+    assert calls == {"undo": 0, "click": 0, "tap": 1}
+
+
+def test_a_dot_is_undone_once(monkeypatch):
+    np = pytest.importorskip("numpy")
+    blank = np.zeros((17, 17, 3), dtype=np.uint8)
+    dotted = blank.copy()
+    dotted[7:10, 7:10] = 255                     # a 3x3 ink dot appeared at the target
+    ins, calls, _ = _caret_inserter(monkeypatch, [blank, dotted, blank.copy()])
+    ins._place_caret((500, 300))
+    assert calls["undo"] == 1
+
+
+def test_mouse_click_is_the_fallback_when_touch_is_unavailable(monkeypatch):
+    np = pytest.importorskip("numpy")
+    blank = np.zeros((17, 17, 3), dtype=np.uint8)
+    ins, calls, _ = _caret_inserter(monkeypatch, [blank, blank.copy()], tap_ok=False)
+    ins._place_caret((500, 300))
+    assert calls["click"] == 1 and calls["undo"] == 0
+
+
+def test_without_screen_capture_undo_is_never_pressed(monkeypatch):
+    ins, calls, _ = _caret_inserter(monkeypatch, [None, None])
+    ins._place_caret((500, 300))
+    assert calls["undo"] == 0
+
+
+def test_changed_pixels_counts_real_changes_only():
+    np = pytest.importorskip("numpy")
+    from inserter import changed_pixels
+    a = np.full((10, 10, 3), 32, dtype=np.uint8)
+    b = a.copy()
+    b[0, 0] = 40                                  # faint flicker: ignored
+    b[5, 5] = 240                                 # real ink
+    assert changed_pixels(a, b) == 1
+
+
 def test_html_clipboard_offsets_point_at_the_fragment():
     fragment = '<span style="font-size:22pt">x = 4</span>'
     data = html_clipboard(fragment)

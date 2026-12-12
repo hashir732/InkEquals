@@ -100,6 +100,8 @@ DEFAULTS: dict[str, Any] = {
         "font_family": "Calibri",
         "page_zoom": 1.0,                   # OneNote zoom (1.5 = 150%) so sizes stay true when zoomed
         "gap_em": 0.35,                     # space between the '=' and the answer
+        "caret_method": "touch",            # "touch": tap to place the cursor (no ink dot) | "click"
+        "undo_ink_dot": True,               # if placing the cursor drew a dot, undo just that dot
         "offset_x": 0,                      # extra nudge in pixels, after the automatic alignment
         "offset_y": 0,
         "click_to_place_caret": True,

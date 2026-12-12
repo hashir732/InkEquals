@@ -103,6 +103,85 @@ def _send_absolute_click(point: tuple[int, int]) -> bool:
     return sent == 3
 
 
+def grab_patch(box: tuple[int, int, int, int]):
+    """Small screen region as an RGB array (in memory only), or None if unavailable."""
+    try:
+        import mss
+        import numpy as np
+        left, top, right, bottom = box
+        with (getattr(mss, "MSS", None) or mss.mss)() as sct:
+            shot = sct.grab({"left": left, "top": top, "width": right - left, "height": bottom - top})
+        return np.frombuffer(shot.rgb, dtype=np.uint8).reshape(shot.height, shot.width, 3)
+    except Exception:  # pragma: no cover - checking is optional
+        return None
+
+
+def changed_pixels(before, after, threshold: int = 60) -> int:
+    """How many pixels clearly changed between two grabs of the same region."""
+    import numpy as np
+    diff = np.abs(before.astype(np.int16) - after.astype(np.int16)).max(axis=2)
+    return int((diff > threshold).sum())
+
+
+_touch_ready = False
+
+
+def _inject_touch_tap(point: tuple[int, int]) -> bool:
+    """A finger tap at *point* via InjectTouchInput. False if unavailable."""
+    global _touch_ready
+    if not hasattr(ctypes, "windll"):
+        return False
+    user32 = ctypes.windll.user32
+    try:
+        if not _touch_ready:
+            if not user32.InitializeTouchInjection(1, 0x3):  # one contact, no visual feedback
+                return False
+            _touch_ready = True
+
+        class POINT(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        class POINTER_INFO(ctypes.Structure):
+            _fields_ = [("pointerType", ctypes.c_uint32), ("pointerId", ctypes.c_uint32),
+                        ("frameId", ctypes.c_uint32), ("pointerFlags", ctypes.c_uint32),
+                        ("sourceDevice", ctypes.c_void_p), ("hwndTarget", ctypes.c_void_p),
+                        ("ptPixelLocation", POINT), ("ptHimetricLocation", POINT),
+                        ("ptPixelLocationRaw", POINT), ("ptHimetricLocationRaw", POINT),
+                        ("dwTime", ctypes.c_uint32), ("historyCount", ctypes.c_uint32),
+                        ("InputData", ctypes.c_int32), ("dwKeyStates", ctypes.c_uint32),
+                        ("PerformanceCount", ctypes.c_uint64), ("ButtonChangeType", ctypes.c_int)]
+
+        class POINTER_TOUCH_INFO(ctypes.Structure):
+            _fields_ = [("pointerInfo", POINTER_INFO), ("touchFlags", ctypes.c_uint32),
+                        ("touchMask", ctypes.c_uint32), ("rcContact", RECT),
+                        ("rcContactRaw", RECT), ("orientation", ctypes.c_uint32),
+                        ("pressure", ctypes.c_uint32)]
+
+        x, y = point
+        contact = POINTER_TOUCH_INFO()
+        contact.pointerInfo.pointerType = 2               # PT_TOUCH
+        contact.pointerInfo.pointerId = 0
+        contact.pointerInfo.ptPixelLocation = POINT(x, y)
+        contact.touchMask = 0x1 | 0x2 | 0x4               # contact area, orientation, pressure
+        contact.rcContact = RECT(x - 2, y - 2, x + 2, y + 2)
+        contact.orientation = 90
+        contact.pressure = 32000
+        in_range, in_contact, down, up = 0x2, 0x4, 0x10000, 0x40000
+        contact.pointerInfo.pointerFlags = down | in_range | in_contact
+        if not user32.InjectTouchInput(1, ctypes.byref(contact)):
+            return False
+        time.sleep(0.03)
+        contact.pointerInfo.pointerFlags = up
+        return bool(user32.InjectTouchInput(1, ctypes.byref(contact)))
+    except Exception:  # pragma: no cover - fall back to a mouse click
+        log.debug("Touch injection failed", exc_info=True)
+        return False
+
+
 class Inserter:
     def __init__(self, config: dict[str, Any]) -> None:
         self.cfg = config.get("inserter", {})
@@ -152,8 +231,7 @@ class Inserter:
         original_cursor = restore_to if restore_to is not None else anchor
         try:
             if self.cfg.get("click_to_place_caret", True):
-                self._click(target)
-                time.sleep(int(self.cfg.get("post_click_delay_ms", 90)) / 1000.0)
+                self._place_caret(target)
 
             if output_mode == "ink_image":
                 image = self._render_ink_image(answer, size_px=round(points * dpi / 72.0))
@@ -165,8 +243,17 @@ class Inserter:
             else:
                 self._copy_text(answer, points)
 
+            before_paste = grab_patch(self._answer_area(target, points, dpi))
             time.sleep(int(self.cfg.get("pre_paste_delay_ms", 120)) / 1000.0)
             self._paste()
+            time.sleep(0.25)
+            after_paste = grab_patch(self._answer_area(target, points, dpi))
+            if before_paste is not None and after_paste is not None:
+                if changed_pixels(before_paste, after_paste) >= 20:
+                    log.info("Answer appeared at the '='")
+                else:
+                    log.warning("Answer did not appear next to the '=' - OneNote may have "
+                                "pasted it elsewhere (caret moved after the dot was undone?)")
             return True
         except Exception:
             log.exception("Insertion failed")
@@ -177,6 +264,53 @@ class Inserter:
                     self._move(original_cursor)
                 except Exception:  # pragma: no cover
                     pass
+
+    # ----------------------------------------------------------------- caret
+    def _place_caret(self, target: tuple[int, int]) -> None:
+        """Put OneNote's cursor at *target* without leaving an ink dot.
+
+        A mouse click while a pen tool is active draws a dot. A touch tap
+        normally just places the cursor (unless "Draw with Touch" is on). Either
+        way, a tiny patch around the target is compared before and after: if a
+        dot did appear, that one stroke is undone with Ctrl+Z. Undo is only
+        ever pressed after seeing our own dot appear, never otherwise.
+        """
+        delay = int(self.cfg.get("post_click_delay_ms", 90)) / 1000.0
+        method = str(self.cfg.get("caret_method", "touch")).lower()
+        area = (target[0] - 8, target[1] - 8, target[0] + 9, target[1] + 9)
+        before = grab_patch(area)
+        if method == "touch" and _inject_touch_tap(target):
+            how = "touch tap"
+        else:
+            self._click(target)
+            how = "click"
+        time.sleep(max(delay, 0.15))
+        after = grab_patch(area)
+        if before is None or after is None:
+            return  # cannot check (no screen capture): leave it as is
+        if changed_pixels(before, after) < 4:
+            log.info("Placed the cursor with a %s, no ink dot", how)
+            return
+        if not self.cfg.get("undo_ink_dot", True):
+            log.info("The %s left an ink dot (undo_ink_dot is off)", how)
+            return
+        self._undo()
+        time.sleep(0.15)
+        cleaned = grab_patch(area)
+        gone = cleaned is not None and changed_pixels(before, cleaned) < 4
+        log.info("The %s left an ink dot; undid it (%s)", how, "gone" if gone else "STILL THERE")
+
+    def _answer_area(self, target: tuple[int, int], points: float, dpi: int) -> tuple[int, int, int, int]:
+        """Where the pasted answer should show up, to confirm it landed there."""
+        em = points * dpi / 72.0
+        return (round(target[0] - em * 0.3), round(target[1]),
+                round(target[0] + em * 2.5), round(target[1] + em * 1.6))
+
+    def _undo(self) -> None:
+        if self._keyboard is not None and Key is not None:
+            with self._keyboard.pressed(Key.ctrl):
+                self._keyboard.press("z")
+                self._keyboard.release("z")
 
     # --------------------------------------------------------------- pointer
     def _move(self, point: tuple[int, int]) -> None:
