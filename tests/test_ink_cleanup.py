@@ -1,0 +1,133 @@
+"""Crop cleanup tests on synthetic OneNote-like crops (dark mode, ruled lines)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("scipy")
+
+from ink_cleanup import clean_crop, ink_strength  # noqa: E402
+
+BG = (32, 31, 30)          # OneNote dark page
+RULE = (19, 59, 87)        # ruled line colour
+MARGIN = (145, 0, 0)       # red margin line
+WHITE = (237, 235, 233)    # white pen
+PINK = (255, 102, 227)
+
+
+def page(height: int = 240, width: int = 750) -> np.ndarray:
+    rgb = np.zeros((height, width, 3), dtype=np.uint8)
+    rgb[:] = BG
+    for y in range(20, height, 73):
+        rgb[y, :] = RULE
+    rgb[:, 15] = MARGIN
+    return rgb
+
+
+def stroke(rgb, top, left, height, width, colour=WHITE):
+    rgb[top:top + height, left:left + width] = colour
+
+
+def draw_equals(rgb, right, y, colour=WHITE):
+    """The '=' just drawn: two 26 px bars 12 px apart; returns the pen position."""
+    stroke(rgb, y - 12, right - 26, 3, 26, colour)
+    stroke(rgb, y, right - 26, 3, 26, colour)
+    return right, y + 1
+
+
+def ink_rows(clean: np.ndarray) -> np.ndarray:
+    return np.nonzero((clean[:, :, 0] < 128).any(axis=1))[0]
+
+
+def test_dark_page_becomes_dark_ink_on_white():
+    rgb = page()
+    stroke(rgb, 100, 300, 30, 4)                   # a '1'
+    focus = draw_equals(rgb, 749, 115)
+    clean = clean_crop(rgb, focus)
+    assert clean[0, 0].tolist() == [255, 255, 255]           # white page
+    assert (clean[:, :, 0] < 60).any()                        # dark ink
+
+
+def test_rule_lines_and_margin_are_removed():
+    rgb = page()
+    strength = ink_strength(rgb)
+    assert strength.max() == 0                                # nothing but page left
+
+
+def test_ink_crossing_a_rule_line_survives():
+    rgb = page()
+    stroke(rgb, 80, 300, 30, 4)                    # crosses the rule at y=93
+    strength = ink_strength(rgb)
+    assert strength[93, 301] > 100
+
+
+def test_neighbouring_lines_are_dropped():
+    rgb = page()
+    stroke(rgb, 30, 200, 30, 4)                    # line above
+    stroke(rgb, 100, 200, 30, 4)                   # the equation's line
+    stroke(rgb, 100, 260, 30, 4)
+    stroke(rgb, 190, 200, 30, 4)                   # line below
+    focus = draw_equals(rgb, 749, 115)
+    clean = clean_crop(rgb, focus, margin=0)
+    assert clean.shape[0] <= 32                               # only one line tall
+
+
+def test_fraction_parts_are_kept():
+    rgb = page()
+    stroke(rgb, 74, 660, 25, 4)                    # numerator
+    stroke(rgb, 104, 640, 3, 50)                   # fraction bar at the '=' level
+    stroke(rgb, 112, 660, 25, 4)                   # denominator
+    stroke(rgb, 25, 660, 25, 4)                    # previous line, too far above
+    focus = draw_equals(rgb, 749, 115)
+    clean = clean_crop(rgb, focus, margin=0)
+    rows = ink_rows(clean)
+    assert rows.size and rows[-1] - rows[0] >= 60             # numerator (74) to denominator (137)
+    assert clean.shape[0] < 90                                # but not the line above
+
+
+def test_minus_sign_does_not_pull_in_the_line_below():
+    rgb = page()
+    stroke(rgb, 100, 300, 30, 4)
+    stroke(rgb, 112, 320, 3, 16)                   # minus sign on the line
+    stroke(rgb, 125, 322, 25, 4)                   # writing just below, on the next line
+    stroke(rgb, 100, 350, 30, 4)
+    focus = draw_equals(rgb, 749, 115)
+    clean = clean_crop(rgb, focus, margin=0)
+    assert clean.shape[0] <= 32
+
+
+def test_second_equation_far_left_is_dropped():
+    rgb = page()
+    stroke(rgb, 100, 60, 30, 4)                    # another equation on the same row
+    stroke(rgb, 100, 90, 30, 4)
+    stroke(rgb, 100, 600, 30, 4)                   # the equation being solved
+    stroke(rgb, 100, 640, 30, 4)
+    focus = draw_equals(rgb, 749, 115)
+    clean = clean_crop(rgb, focus, margin=0)
+    assert clean.shape[1] < 200
+
+
+def test_answer_box_is_dropped():
+    rgb = page()
+    stroke(rgb, 60, 100, 3, 400)                   # box around earlier working
+    stroke(rgb, 140, 100, 3, 400)
+    stroke(rgb, 60, 100, 83, 3)
+    stroke(rgb, 60, 497, 83, 3)
+    stroke(rgb, 100, 600, 30, 4)
+    focus = draw_equals(rgb, 749, 115)
+    clean = clean_crop(rgb, focus, margin=0)
+    assert clean.shape[1] < 200
+
+
+def test_coloured_ink_on_light_page_also_works():
+    rgb = np.full((240, 750, 3), 255, dtype=np.uint8)
+    stroke(rgb, 100, 600, 30, 4, PINK)
+    focus = draw_equals(rgb, 749, 115, PINK)
+    clean = clean_crop(rgb, focus, margin=0)
+    assert clean.shape[1] < 200 and (clean[:, :, 0] < 128).any()
