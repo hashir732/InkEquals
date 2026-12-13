@@ -249,12 +249,23 @@ class PointerListener:
         self._stopping = threading.Event()
         self._watchdog: threading.Thread | None = None
         self.restarts = 0
+        self._raw = None
 
     def start(self) -> None:
         if mouse is None:
             raise RuntimeError("Stroke detection requires pynput (pip install pynput)")
         self._install()
         log.info("Pointer listener started (Mode A: auto '=' detection)")
+        # OneNote does not turn pen strokes into mouse events, so read the pen
+        # straight from the digitiser as well.
+        try:
+            from pen_raw import RawPen
+            self._raw = RawPen(self._pen_down, self._pen_move, self._pen_up)
+            if not self._raw.start():
+                self._raw = None
+        except Exception:  # pragma: no cover - mouse events still work
+            log.warning("Could not read the pen directly; using mouse events only", exc_info=True)
+            self._raw = None
         if self.cursor is not None and self._watchdog is None:
             self._watchdog = threading.Thread(target=self._watch, name="pointer-watchdog", daemon=True)
             self._watchdog.start()
@@ -273,6 +284,8 @@ class PointerListener:
 
     def stop(self) -> None:
         self._stopping.set()
+        if self._raw is not None:
+            self._raw.stop()
         with self._lock:
             if self._listener is not None:
                 self._listener.stop()
@@ -298,15 +311,37 @@ class PointerListener:
                             "reconnecting (%d)", self.restarts)
                 self._install()
 
+    # direct pen callbacks (digitiser) ---------------------------------------
+    def _pen_down(self, x: int, y: int) -> None:
+        if not self.gate():
+            if self.on_blocked is not None:
+                self.on_blocked()
+            return
+        self.detector.pointer_down(x, y)
+
+    def _pen_move(self, x: int, y: int) -> None:
+        if self.gate():
+            self.detector.pointer_move(x, y)
+
+    def _pen_up(self, x: int, y: int) -> None:
+        if self.gate():
+            self.detector.pointer_up(x, y)
+
+    def _pen_active(self) -> bool:
+        """The digitiser reported recently: ignore mouse events so no stroke counts twice."""
+        return self._raw is not None and time.monotonic() - self._raw.last_report < 1.0
+
     # pynput callbacks -----------------------------------------------------
     def _on_move(self, x: int, y: int) -> None:
         self._last_event = time.monotonic()
-        if not self.gate():  # cheapest possible exit while OFF
+        if self._pen_active() or not self.gate():  # cheapest possible exit while OFF
             return
         self.detector.pointer_move(int(x), int(y))
 
     def _on_click(self, x: int, y: int, button, pressed: bool) -> None:
         self._last_event = time.monotonic()
+        if self._pen_active():
+            return
         if not self.gate():
             if pressed and self.on_blocked is not None:
                 self.on_blocked()

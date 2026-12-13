@@ -123,3 +123,37 @@ def test_an_ignored_pen_down_is_reported():
     listener._on_click(5, 5, None, True)
     listener._on_click(5, 5, None, False)          # pen-up is not reported again
     assert told == [1]
+
+
+# ------------------------------------------------- direct pen (digitiser)
+def test_the_users_recorded_equals_is_detected():
+    # strokes recorded from the user's pen: 29x2 px at (540,729), 0.27 s later 29x2 px at (544,742)
+    det = make_detector([])
+    first = Stroke(x_min=540, y_min=729, x_max=569, y_max=731, t_start=15.00 - 0.134, t_end=15.00)
+    second = Stroke(x_min=544, y_min=742, x_max=573, y_max=744, t_start=15.27 - 0.135, t_end=15.27)
+    assert det.why_not_equals(first, second) is None
+
+
+def test_digitiser_strokes_reach_the_detector():
+    from detector import PointerListener
+    fired = []
+    det = EqualsDetector({**CFG, "debounce_ms": 10}, on_equals=lambda a, b: fired.append(1))
+    listener = PointerListener(det, gate=lambda: True)
+    for y in (729, 742):                       # two flat strokes, like the recorded '='
+        listener._pen_down(540, y)
+        for x in range(541, 570, 4):
+            listener._pen_move(x, y + 1)
+        listener._pen_up(569, y + 1)
+    import time as _t
+    _t.sleep(0.1)
+    assert fired == [1]
+
+
+def test_mouse_events_are_ignored_while_the_pen_reports():
+    import time as _t
+    from detector import PointerListener
+    listener = PointerListener(make_detector([]), gate=lambda: True)
+    listener._raw = type("Raw", (), {"last_report": _t.monotonic()})()
+    assert listener._pen_active()
+    listener._raw.last_report = _t.monotonic() - 5
+    assert not listener._pen_active()

@@ -75,6 +75,7 @@ def run_pyinstaller(icon: Path) -> None:
         "--collect-all", "winotify",
         "--collect-submodules", "comtypes.gen",            # generated UI Automation wrappers
         "--hidden-import", "onenote_tools",                # imported lazily by inserter
+        "--hidden-import", "pen_raw",                      # imported lazily by detector
         # development-only packages that must not end up in the app
         "--exclude-module", "pytest",
         "--exclude-module", "vulture",
