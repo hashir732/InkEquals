@@ -9,6 +9,7 @@ models/
 # Runtime output
 inkequals.log
 .switch_position.json
+.paste_calibration.json
 captures/
 *.png
 !docs/*.png

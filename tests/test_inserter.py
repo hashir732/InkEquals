@@ -74,61 +74,98 @@ def test_absolute_click_coordinates_cover_the_virtual_desktop():
     assert absolute_coordinates((-1920, 0), (-1920, 0, 3840, 1080)) == (0, 0)
 
 
-def _caret_inserter(monkeypatch, grabs, tap_ok=True):
-    np = pytest.importorskip("numpy")
+@pytest.fixture(autouse=True)
+def isolated_calibration(tmp_path, monkeypatch):
+    """Never read or write the real paste calibration during tests."""
     import inserter as mod
-    calls = {"undo": 0, "click": 0, "tap": 0}
-    sequence = list(grabs)
-    monkeypatch.setattr(mod, "grab_patch", lambda box: sequence.pop(0))
+    monkeypatch.setattr(mod, "_calibration_file", lambda: tmp_path / "calibration.json")
+
+
+def _caret_inserter(monkeypatch, tap_ok=True):
+    import inserter as mod
+    calls = {"click": 0, "tap": 0}
     monkeypatch.setattr(mod, "_inject_touch_tap",
                         lambda point: calls.__setitem__("tap", calls["tap"] + 1) or tap_ok)
     monkeypatch.setattr(mod.time, "sleep", lambda s: None)
     ins = inserter()
-    monkeypatch.setattr(ins, "_undo", lambda: calls.__setitem__("undo", calls["undo"] + 1))
     monkeypatch.setattr(ins, "_click", lambda point: calls.__setitem__("click", calls["click"] + 1))
-    return ins, calls, np
+    return ins, calls
 
 
-def test_touch_tap_without_a_dot_never_presses_undo(monkeypatch):
-    np = pytest.importorskip("numpy")
-    blank = np.zeros((17, 17, 3), dtype=np.uint8)
-    ins, calls, _ = _caret_inserter(monkeypatch, [blank, blank.copy()])
-    ins._place_caret((500, 300))
-    assert calls == {"undo": 0, "click": 0, "tap": 1}
-
-
-def test_a_dot_is_undone_once(monkeypatch):
-    np = pytest.importorskip("numpy")
-    blank = np.zeros((17, 17, 3), dtype=np.uint8)
-    dotted = blank.copy()
-    dotted[7:10, 7:10] = 255                     # a 3x3 ink dot appeared at the target
-    ins, calls, _ = _caret_inserter(monkeypatch, [blank, dotted, blank.copy()])
-    ins._place_caret((500, 300))
-    assert calls["undo"] == 1
+def test_the_cursor_is_placed_by_touch(monkeypatch):
+    ins, calls = _caret_inserter(monkeypatch)
+    assert ins._place_caret((500, 300)) == "touch"
+    assert calls == {"click": 0, "tap": 1}
 
 
 def test_mouse_click_is_the_fallback_when_touch_is_unavailable(monkeypatch):
+    ins, calls = _caret_inserter(monkeypatch, tap_ok=False)
+    assert ins._place_caret((500, 300)) == "click"
+    assert calls["click"] == 1
+
+
+def test_inkequals_never_presses_undo():
+    import inserter as mod
+    source = Path(mod.__file__).read_text(encoding="utf-8")
+    assert '"z"' not in source and "'z'" not in source   # no Ctrl+Z anywhere
+    assert not hasattr(Inserter, "_undo")
+
+
+def _paste_frames(np, digit_rows=(40, 70), caret=True, comma=True):
+    before = np.full((120, 200, 3), 32, dtype=np.uint8)
+    after = before.copy()
+    top, bottom = digit_rows
+    after[top:bottom, 60:80] = 235               # a digit
+    after[top:bottom, 90:110] = 235              # another digit
+    if caret:
+        after[30:80, 130:132] = 235              # blinking text cursor: thin and tall
+    if comma:
+        after[bottom - 4:bottom + 4, 115:119] = 235  # a comma: small
+    return before, after
+
+
+def test_answer_box_covers_the_digits_only():
     np = pytest.importorskip("numpy")
-    blank = np.zeros((17, 17, 3), dtype=np.uint8)
-    ins, calls, _ = _caret_inserter(monkeypatch, [blank, blank.copy()], tap_ok=False)
-    ins._place_caret((500, 300))
-    assert calls["click"] == 1 and calls["undo"] == 0
+    pytest.importorskip("scipy")
+    from inserter import answer_box
+    before, after = _paste_frames(np)
+    assert answer_box(before, after) == (60, 40, 110, 70)
 
 
-def test_without_screen_capture_undo_is_never_pressed(monkeypatch):
-    ins, calls, _ = _caret_inserter(monkeypatch, [None, None])
-    ins._place_caret((500, 300))
-    assert calls["undo"] == 0
-
-
-def test_changed_pixels_counts_real_changes_only():
+def test_answer_box_is_none_when_nothing_appeared():
     np = pytest.importorskip("numpy")
-    from inserter import changed_pixels
-    a = np.full((10, 10, 3), 32, dtype=np.uint8)
-    b = a.copy()
-    b[0, 0] = 40                                  # faint flicker: ignored
-    b[5, 5] = 240                                 # real ink
-    assert changed_pixels(a, b) == 1
+    pytest.importorskip("scipy")
+    from inserter import answer_box
+    frame = np.full((50, 50, 3), 32, dtype=np.uint8)
+    assert answer_box(frame, frame.copy()) is None
+
+
+def test_alignment_learns_from_where_the_answer_landed():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    ins = inserter()
+    points, dpi = 22.0, 144
+    em = points * dpi / 72
+    anchor = (1000, 500)
+    before_fix = ins.click_point(anchor, points, dpi, "touch")
+    # the digits landed 30 px too low: rows 40-70 of a capture area starting at y=455
+    before, after = _paste_frames(np, caret=False, comma=False)
+    area = (anchor[0] - 60, 455, anchor[0] + 140, 575)
+    ins._learn_alignment("touch", before, after, area, anchor, points, dpi)
+    after_fix = ins.click_point(anchor, points, dpi, "touch")
+    assert after_fix[1] < before_fix[1]                        # now aims higher
+    assert abs((before_fix[1] - after_fix[1]) - 0.7 * 10) <= 1  # 70% of the 10 px error
+    assert ins.click_point(anchor, points, dpi, "click") == before_fix  # per method
+
+
+def test_implausible_measurements_are_ignored():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    import inserter as mod
+    ins = inserter()
+    before, after = _paste_frames(np, digit_rows=(0, 118), caret=False, comma=False)  # far too tall
+    ins._learn_alignment("touch", before, after, (0, 0, 200, 120), (60, 60), 11.0, 144)
+    assert mod.load_calibration() == {}
 
 
 def test_html_clipboard_offsets_point_at_the_fragment():

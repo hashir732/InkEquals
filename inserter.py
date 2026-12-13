@@ -118,11 +118,59 @@ def grab_patch(box: tuple[int, int, int, int]):
         return None
 
 
-def changed_pixels(before, after, threshold: int = 60) -> int:
-    """How many pixels clearly changed between two grabs of the same region."""
-    import numpy as np
-    diff = np.abs(before.astype(np.int16) - after.astype(np.int16)).max(axis=2)
-    return int((diff > threshold).sum())
+def answer_box(before, after, threshold: int = 60) -> tuple[int, int, int, int] | None:
+    """Bounding box (left, top, right, bottom) of the pasted answer's main glyphs.
+
+    Compares the same screen region before and after pasting. Thin vertical
+    marks (the blinking text cursor) and small pieces (commas, '.', '=') are
+    ignored; the box covers the tallest glyphs, i.e. the digits.
+    """
+    try:
+        import numpy as np
+        from scipy import ndimage
+    except ImportError:  # pragma: no cover
+        return None
+    changed = np.abs(before.astype(np.int16) - after.astype(np.int16)).max(axis=2) > threshold
+    labels, _ = ndimage.label(changed, structure=np.ones((3, 3), dtype=bool))
+    pieces = []
+    for box in ndimage.find_objects(labels):
+        if box is None:
+            continue
+        height, width = box[0].stop - box[0].start, box[1].stop - box[1].start
+        if width <= 3 or height * width < 12:      # text cursor, specks
+            continue
+        pieces.append((box[1].start, box[0].start, box[1].stop, box[0].stop))
+    if not pieces:
+        return None
+    tallest = max(p[3] - p[1] for p in pieces)
+    main = [p for p in pieces if p[3] - p[1] >= 0.6 * tallest]
+    return (min(p[0] for p in main), min(p[1] for p in main),
+            max(p[2] for p in main), max(p[3] for p in main))
+
+
+def _calibration_file():
+    from state import APP_DIR
+    return APP_DIR / ".paste_calibration.json"
+
+
+def load_calibration() -> dict[str, tuple[float, float]]:
+    """Learned paste corrections per placement method, in font-size units."""
+    import json
+    try:
+        data = json.loads(_calibration_file().read_text(encoding="utf-8"))
+        return {k: (float(v[0]), float(v[1])) for k, v in data.items()}
+    except (OSError, ValueError, TypeError, IndexError, KeyError):
+        return {}
+
+
+def save_calibration(method: str, value: tuple[float, float]) -> None:
+    import json
+    data = load_calibration()
+    data[method] = (round(value[0], 4), round(value[1], 4))
+    try:
+        _calibration_file().write_text(json.dumps(data), encoding="utf-8")
+    except OSError:  # pragma: no cover
+        log.debug("Could not save the paste calibration", exc_info=True)
 
 
 _touch_ready = False
@@ -205,16 +253,57 @@ class Inserter:
         points = em_px * 72.0 / dpi / zoom
         return round(min(high, max(low, points)) * 2) / 2  # nearest half point
 
-    def click_point(self, anchor: tuple[int, int], points: float, dpi: int) -> tuple[int, int]:
-        """Where to click so the answer starts a small gap right of the '=' and its
-        digits are centred on *anchor*'s height (the middle of the '=')."""
+    def click_point(self, anchor: tuple[int, int], points: float, dpi: int,
+                    method: str = "touch") -> tuple[int, int]:
+        """Where to place the cursor so the answer starts a small gap right of the
+        '=' and its digits are centred on *anchor*'s height (the middle of the '=').
+
+        Starts from measured text metrics and adds the correction learned from
+        earlier pastes made the same way (see _learn_alignment).
+        """
         scale = dpi / 96.0
         zoom = float(self.cfg.get("page_zoom", 1.0)) or 1.0
         em_px = points * dpi / 72.0 * zoom
+        learned_dx, learned_dy = load_calibration().get(method, (0.0, 0.0))
         x = anchor[0] + float(self.cfg.get("gap_em", 0.35)) * em_px + BOX_LEFT_PX * scale
         y = anchor[1] - (BOX_TOP_PX * scale + (DIGIT_TOP_EM + DIGIT_HEIGHT_EM / 2) * em_px)
+        x -= learned_dx * em_px
+        y -= learned_dy * em_px
         return (round(x + int(self.cfg.get("offset_x", 0))),
                 round(y + int(self.cfg.get("offset_y", 0))))
+
+    def _learn_alignment(self, how: str, before, after, area, anchor, points: float, dpi: int) -> None:
+        """Measure where the answer really landed and remember the error.
+
+        The error is stored per placement method, in font-size units, and
+        blended in gradually; implausible measurements are ignored.
+        """
+        box = answer_box(before, after)
+        if box is None:
+            log.warning("Could not see the pasted answer near the '=' (it may have landed elsewhere)")
+            return
+        em = points * dpi / 72.0 * (float(self.cfg.get("page_zoom", 1.0)) or 1.0)
+        left, top, right, bottom = box
+        digit_h = bottom - top
+        if not 0.3 * em <= digit_h <= 1.2 * em:
+            log.info("Pasted answer measured %d px tall at %.1f pt - not used for alignment", digit_h, points)
+            return
+        want_left = anchor[0] + float(self.cfg.get("gap_em", 0.35)) * em
+        error_x = (area[0] + left) - want_left
+        error_y = (area[1] + (top + bottom) / 2) - anchor[1]
+        log.info("Answer landed %+.0f px right and %+.0f px below where it should be", error_x, error_y)
+        if how not in ("touch", "click"):
+            return
+        old_dx, old_dy = load_calibration().get(how, (0.0, 0.0))
+        rate = 0.7  # mostly trust the newest measurement
+        new = (old_dx + rate * error_x / em, old_dy + rate * error_y / em)
+        new = tuple(max(-2.0, min(2.0, v)) for v in new)
+        save_calibration(how, new)
+
+    def _press_escape(self) -> None:
+        if self._keyboard is not None and Key is not None:
+            self._keyboard.press(Key.esc)
+            self._keyboard.release(Key.esc)
 
     # ------------------------------------------------------------- public API
     def insert(self, answer: str, anchor: tuple[int, int], output_mode: str = "text",
@@ -227,13 +316,13 @@ class Inserter:
         back to afterwards (default: *anchor*).
         """
         points = self.font_size_pt(writing_px, dpi)
-        target = self.click_point(anchor, points, dpi)
+        method = str(self.cfg.get("caret_method", "touch")).lower()
+        target = self.click_point(anchor, points, dpi, method)
         log.info("Pasting %r at %.1f pt, clicking %s (writing %s px, %d DPI)",
                  answer, points, target, f"{writing_px:.0f}" if writing_px else "?", dpi)
         original_cursor = restore_to if restore_to is not None else anchor
         try:
-            if self.cfg.get("click_to_place_caret", True):
-                self._place_caret(target)
+            how = self._place_caret(target) if self.cfg.get("click_to_place_caret", True) else "none"
 
             if output_mode == "ink_image":
                 image = self._render_ink_image(answer, size_px=round(points * dpi / 72.0))
@@ -245,17 +334,17 @@ class Inserter:
             else:
                 self._copy_text(answer, points)
 
-            before_paste = grab_patch(self._answer_area(target, points, dpi))
+            area = self._answer_area(target, points, dpi)
+            before_paste = grab_patch(area)
             time.sleep(int(self.cfg.get("pre_paste_delay_ms", 120)) / 1000.0)
             self._paste()
-            time.sleep(0.25)
-            after_paste = grab_patch(self._answer_area(target, points, dpi))
+            time.sleep(0.2)
+            if self.cfg.get("dismiss_paste_options", True):
+                self._press_escape()  # closes OneNote's "(Ctrl)" paste-options box
+                time.sleep(0.1)
+            after_paste = grab_patch(area)
             if before_paste is not None and after_paste is not None:
-                if changed_pixels(before_paste, after_paste) >= 20:
-                    log.info("Answer appeared at the '='")
-                else:
-                    log.warning("Answer did not appear next to the '=' - OneNote may have "
-                                "pasted it elsewhere (caret moved after the dot was undone?)")
+                self._learn_alignment(how, before_paste, after_paste, area, anchor, points, dpi)
             return True
         except Exception:
             log.exception("Insertion failed")
@@ -268,51 +357,28 @@ class Inserter:
                     pass
 
     # ----------------------------------------------------------------- caret
-    def _place_caret(self, target: tuple[int, int]) -> None:
+    def _place_caret(self, target: tuple[int, int]) -> str:
         """Put OneNote's cursor at *target* without leaving an ink dot.
 
-        A mouse click while a pen tool is active draws a dot. A touch tap
-        normally just places the cursor (unless "Draw with Touch" is on). Either
-        way, a tiny patch around the target is compared before and after: if a
-        dot did appear, that one stroke is undone with Ctrl+Z. Undo is only
-        ever pressed after seeing our own dot appear, never otherwise.
+        A mouse click while a pen tool is active draws a dot; a touch tap just
+        places the cursor. InkEquals never presses undo: it cannot tell its own
+        mark from the user's last stroke reliably, and undoing the wrong one
+        erases the user's writing. Returns how the cursor was placed.
         """
-        delay = int(self.cfg.get("post_click_delay_ms", 90)) / 1000.0
         method = str(self.cfg.get("caret_method", "touch")).lower()
-        area = (target[0] - 8, target[1] - 8, target[0] + 9, target[1] + 9)
-        before = grab_patch(area)
         if method == "touch" and _inject_touch_tap(target):
-            how = "touch tap"
+            how = "touch"
         else:
             self._click(target)
             how = "click"
-        time.sleep(max(delay, 0.15))
-        after = grab_patch(area)
-        if before is None or after is None:
-            return  # cannot check (no screen capture): leave it as is
-        if changed_pixels(before, after) < 4:
-            log.info("Placed the cursor with a %s, no ink dot", how)
-            return
-        if not self.cfg.get("undo_ink_dot", True):
-            log.info("The %s left an ink dot (undo_ink_dot is off)", how)
-            return
-        self._undo()
-        time.sleep(0.15)
-        cleaned = grab_patch(area)
-        gone = cleaned is not None and changed_pixels(before, cleaned) < 4
-        log.info("The %s left an ink dot; undid it (%s)", how, "gone" if gone else "STILL THERE")
+        time.sleep(int(self.cfg.get("post_click_delay_ms", 90)) / 1000.0)
+        return how
 
     def _answer_area(self, target: tuple[int, int], points: float, dpi: int) -> tuple[int, int, int, int]:
-        """Where the pasted answer should show up, to confirm it landed there."""
+        """A generous box around where the pasted answer can show up."""
         em = points * dpi / 72.0
-        return (round(target[0] - em * 0.3), round(target[1]),
-                round(target[0] + em * 2.5), round(target[1] + em * 1.6))
-
-    def _undo(self) -> None:
-        if self._keyboard is not None and Key is not None:
-            with self._keyboard.pressed(Key.ctrl):
-                self._keyboard.press("z")
-                self._keyboard.release("z")
+        return (round(target[0] - em), round(target[1] - em),
+                round(target[0] + em * 4), round(target[1] + em * 3))
 
     # --------------------------------------------------------------- pointer
     def _move(self, point: tuple[int, int]) -> None:
