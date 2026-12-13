@@ -2,7 +2,7 @@
 
 **Write `3 × 47 + 18 =` with your stylus in OneNote. Lift the pen. The answer appears next to the `=`.**
 
-InkEquals is a lightweight Python companion app for Windows that watches for an `=` sign drawn with a pen in **OneNote for Windows 10 (UWP)**, reads the equation off the screen with **free offline handwriting-recognition models** (TexTeller, with Pix2Text-MFR as a fallback), solves it **locally with SymPy**, and pastes the answer back onto the page. It works fully offline: no API key, no account, and no screenshot ever leaves your machine or touches the disk. A small on-screen switch over OneNote (and the tray icon, and **`Ctrl` + `8`**) arms or pauses it.
+InkEquals is a small Windows app that watches for an `=` sign drawn with a pen in **OneNote** (the Microsoft 365 desktop app or OneNote for Windows 10), reads the equation off the screen with **free offline handwriting-recognition models** (TexTeller, with Pix2Text-MFR as a fallback), solves it **locally with SymPy**, and pastes the answer back onto the page. It works fully offline: no API key, no account, and no screenshot ever leaves your machine or touches the disk. A small on-screen switch over OneNote (and the tray icon, and **`Ctrl` + `8`**) arms or pauses it.
 
 ```
  ┌──────────────────────────────────────────────────────────────────┐
@@ -27,6 +27,30 @@ It also remembers variables you define, so a page of physics working builds on i
 
 ---
 
+## Install
+
+**You need:** a Windows 10 or 11 PC with a pen (Surface or similar), **OneNote**, and an internet connection for the one-time setup. After that, InkEquals works fully offline.
+
+1. **Install Python 3.13** (free) from <https://www.python.org/downloads/windows/>.
+   On the first installer screen, tick **"Add python.exe to PATH"**, then click **Install Now**.
+2. **Download InkEquals**: on this GitHub page click the green **Code** button → **Download ZIP**, then right-click the ZIP → **Extract All…** and put the folder somewhere permanent (e.g. `Documents\InkEquals`).
+   Or, if you use Git: `git clone https://github.com/hashir732/inkEquals.git`
+3. **Run the installer**: open the folder, right-click **`setup.ps1`** → **Run with PowerShell**.
+   If Windows says *running scripts is disabled*, open PowerShell in that folder (in File Explorer: click the address bar, type `powershell`, press Enter) and run:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File setup.ps1
+   ```
+   This applies to this one run only and changes no settings.
+4. **Wait.** The installer sets up Python packages, downloads the handwriting-recognition models (about 1.3 GB, once), builds `InkEquals.exe` and checks it works. On a typical connection this takes 10–30 minutes; if the internet drops, run `setup.ps1` again — it carries on where it stopped.
+5. **Start it** with the new **InkEquals** shortcut on your Desktop (also in the Start menu).
+
+**Using it:** open OneNote, pick a pen, write an equation ending in `=` (for example `7 × 8 =` or `2x + 6 = 14 =`) and lift the pen. The answer appears next to the `=` after 2–3 seconds and your pen stays selected. The small **ON/OFF** switch shown over OneNote (or `Ctrl+8`) pauses it while you take ordinary notes.
+
+**To update:** download the new version, put it in the same folder, and run `setup.ps1` again.
+**To uninstall:** delete the InkEquals folder and its Desktop and Start-menu shortcuts. Nothing else is installed (Python can be uninstalled separately from Windows Settings → Apps).
+
+---
+
 ## Why screen capture instead of a OneNote add-in?
 
 OneNote comes in two very different flavours:
@@ -45,7 +69,7 @@ The UWP app runs inside an App Container with no local automation surface: no AP
 3. **Screen capture** – grab the strip of pixels to the left of the pen with `mss`.
 4. **Recognition** – an offline formula model turns the crop into LaTeX on your CPU.
 5. **Solving** – SymPy parses the LaTeX and does the maths locally; no equation ever leaves your machine in solved form.
-6. **Input injection** – click to place the caret, then `Ctrl+V`.
+6. **Input injection** – switch OneNote to its Select tool (through UI Automation), click to place the cursor, `Ctrl+V`, then switch back to the pen you were using.
 
 Nothing is installed into OneNote, no notebook files are touched, and with the default offline OCR nothing leaves the machine at all.
 
@@ -54,22 +78,22 @@ Nothing is installed into OneNote, no notebook files are touched, and with the d
 ## Features
 
 - **Global arm/pause hotkey** – `Ctrl+8` works even in fullscreen or tablet mode. When OFF, the stylus listener short-circuits on its very first line: no stroke math, no screenshots, no OCR requests.
-- **Starts disarmed** – `"start_enabled": false`, so it never fires while you are taking ordinary notes.
+- **On/off at a glance** – the Desktop shortcut starts it switched ON (`--enabled`); started any other way it follows `"start_enabled"` (default `false`). The ON/OFF switch over OneNote shows and changes the state.
 - **Clear state feedback** – the tray badge turns **green** when armed and **grey with a red ring** when paused, plus a toast (or a 1-second corner overlay) saying `InkEquals: ON` / `InkEquals: OFF`.
 - **Active-window guard** – even when armed, nothing triggers unless OneNote owns the foreground window.
 - **Two trigger modes** – automatic `=` stroke detection, or a single hotkey you can map to your Surface Pen button.
 - **Smart left-of-cursor crop** – a 750 × 240 px strip reaching back from the pen, clamped to the monitor the pen is on.
 - **Confidence gate** – OCR below `min_confidence` (default `0.75`), or text that does not end in `=`, is discarded silently. Writing prose never triggers a paste.
-- **Local solving** – evaluation, variable assignment and equation solving all run in-process through SymPy. Exact values by default (`2/3`, `sqrt(2)`, `x = 4`).
+- **Local solving** – evaluation, variable assignment and equation solving all run in-process through SymPy. Decimal answers by default (`0.666667`, `x = 2.5`); exact on request.
 - **Session variable memory** – define `v = 12 =` once and every later expression substitutes it. Clear it from the tray.
 - **Text or ink-image output** – paste typed text, or a transparent PNG rendered in a handwriting font so it blends with your notes.
 - **Rate limited** – a 2-second cooldown after every solve means an accidental double-tap can never spam the API.
 
 ---
 
-## Quickstart
+## For developers
 
-Requires **Windows 10/11** and **OneNote** (the Microsoft 365 desktop app or OneNote for Windows 10). To run from source or build the app you also need **Python 3.10+** (3.13 recommended).
+The [Install](#install) steps are all most people need. The rest of this section is for working on the code. Requires **Python 3.10+** (3.13 recommended).
 
 ### Build the Windows app
 
@@ -82,9 +106,7 @@ This makes `dist\InkEquals\` — a self-contained folder with **`InkEquals.exe`*
 
 ### Run from source
 
-**The fast way** — right-click `setup.ps1` → **Run with PowerShell** (or `powershell -ExecutionPolicy Bypass -File setup.ps1`). It checks your Python version, creates the virtual environment, installs the dependencies, creates `config.json`, downloads the offline OCR models (~420 MB, plus an optional 867 MB speed-up that is compressed to ~220 MB; once), and runs the diagnostics.
-
-**Or by hand:**
+`setup.ps1` (see [Install](#install)) does all of this and also builds the app. **By hand:**
 
 ```powershell
 git clone https://github.com/hashir732/inkEquals.git
