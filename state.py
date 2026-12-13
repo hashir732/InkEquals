@@ -74,7 +74,7 @@ DEFAULTS: dict[str, Any] = {
     "ocr": {
         "local": {
             "engines": ["texteller", "pix2text-mfr"],   # tried in order; later ones are fallbacks
-            "min_confidence": 0.7,          # mean token probability needed to accept a reading
+            "min_confidence": 0.85,         # mean token probability needed (misreads scored 0.75-0.88)
             "restore_trailing_equals": True,  # re-add a final '=' the model dropped (maths-like readings only)
             "cleanup": True,                # dark mode, ruled lines, neighbouring lines -> one clean equation
             "max_tokens": 160,              # longest LaTeX read; hitting it counts as a misread

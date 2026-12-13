@@ -38,6 +38,7 @@ REASON_LOW_CONFIDENCE = "low_confidence"
 REASON_NO_TRAILING_EQUALS = "no_trailing_equals"
 REASON_NO_MATH = "no_math"
 REASON_OCR_ERROR = "ocr_error"
+REASON_GARBLED = "garbled"
 
 #: Math-mode delimiters and spacing macros around the recognised formula.
 _TRAILING_NOISE = re.compile(r"(?:\s|\\[,;:!]|\\quad|\\qquad|\\ |\\\\|\$|\\\)|\\\]|~)+$")
@@ -58,7 +59,8 @@ class OcrResult:
     @property
     def silent(self) -> bool:
         """True when this outcome should abort quietly (no toast, no paste)."""
-        return self.reason in (REASON_LOW_CONFIDENCE, REASON_NO_TRAILING_EQUALS, REASON_NO_MATH)
+        return self.reason in (REASON_LOW_CONFIDENCE, REASON_NO_TRAILING_EQUALS, REASON_NO_MATH,
+                               REASON_GARBLED)
 
 
 class OcrConfigError(RuntimeError):
@@ -104,6 +106,23 @@ _STYLE_RE = re.compile(
 _SPLIT_NUMBER_RE = re.compile(r"(?<=[\d.])\s+(?=[\d.])")
 #: Evidence that a reading is maths rather than prose: a digit, an operator or a command.
 _MATHY_RE = re.compile(r"\d|[+\-*/^=]|\\(?:times|cdot|div|frac|sqrt|pi|sum|int)")
+
+
+def looks_garbled(latex: str) -> bool:
+    """A reading that cannot be one handwritten equation: several lines
+    (matrix/array, line breaks), or an '=' inside braces (e.g. inside a fraction)."""
+    text = latex or ""
+    if "\\begin{" in text or "\\\\" in text:
+        return True
+    depth = 0
+    for i, char in enumerate(text):
+        if char == "{" and (i == 0 or text[i - 1] != "\\"):
+            depth += 1
+        elif char == "}" and (i == 0 or text[i - 1] != "\\"):
+            depth = max(0, depth - 1)
+        elif char == "=" and depth > 0:
+            return True
+    return False
 
 
 def looks_like_math(latex: str) -> bool:
@@ -340,7 +359,7 @@ class LocalOcrClient:
     def __init__(self, config: dict[str, Any]) -> None:
         ocr_cfg = config.get("ocr", {})
         local_cfg = ocr_cfg.get("local", {})
-        self.min_confidence = float(local_cfg.get("min_confidence", 0.7))
+        self.min_confidence = float(local_cfg.get("min_confidence", 0.85))
         self.restore_trailing_equals = bool(local_cfg.get("restore_trailing_equals", True))
         self.cleanup = bool(local_cfg.get("cleanup", True))
         models_dir = Path(local_cfg.get("models_dir") or DEFAULT_MODELS_DIR)
@@ -427,6 +446,9 @@ class LocalOcrClient:
         if confidence < self.min_confidence:
             return OcrResult(ok=False, latex=latex, confidence=confidence,
                              reason=REASON_LOW_CONFIDENCE, raw=meta)
+        if looks_garbled(latex):
+            return OcrResult(ok=False, latex=latex, confidence=confidence,
+                             reason=REASON_GARBLED, raw=meta)
         if not latex.endswith("=") and self.restore_trailing_equals and looks_like_math(latex):
             # Formula models often drop a final '=' (it is rare in their training
             # data). A solve only fires after the '=' stroke or the solve hotkey,

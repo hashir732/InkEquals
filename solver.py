@@ -46,7 +46,7 @@ class SolveResult:
 SILENT_REASONS = frozenset({
     "low_confidence", "no_trailing_equals", "no_math",
     "parse_failed", "nothing_to_solve", "chained_equals", "unknown_symbols",
-    "too_many_unknowns",
+    "too_many_unknowns", "garbled", "odd_symbols",
 })
 
 

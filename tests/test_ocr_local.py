@@ -205,3 +205,16 @@ def test_unsure_readings_are_not_rewritten():
     stopped = SolveResult(valid=False, equation="-9 \\cdot \\ln kEq=", reason="unknown_symbols",
                           unknowns=("k", "q"), confidence=0.876)
     assert not engine.try_algebra(stopped).ok
+
+
+@pytest.mark.parametrize("raw", [
+    "160-125=35 \\left| \\begin{matrix} a=1 \\\\ b=2 \\end{matrix} \\right.=",   # several lines
+    "50 \\vert \\frac{f= \\pi c}{70}=70-50=",                                 # '=' inside a fraction
+])
+def test_garbled_readings_are_rejected(raw):
+    result = client_without_models().interpret(raw, 0.99)
+    assert not result.ok and result.reason == "garbled" and result.silent
+
+
+def test_normal_fractions_are_not_garbled():
+    assert client_without_models().interpret("\\frac{6}{2(2)-5}=", 0.99).ok

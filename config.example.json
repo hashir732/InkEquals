@@ -61,7 +61,7 @@
         "texteller",
         "pix2text-mfr"
       ],
-      "min_confidence": 0.7,
+      "min_confidence": 0.85,
       "restore_trailing_equals": true,
       "cleanup": true,
       "max_tokens": 160,
