@@ -31,7 +31,7 @@ except ImportError:  # pragma: no cover
     keyboard = None  # type: ignore[assignment]
 
 
-def measure_layout(png: bytes, focus: tuple[int, int]):
+def measure_layout(png: bytes, focus: tuple[int, int], wide: bool = False):
     """From the screenshot: the handwriting height (to size the answer), where
     the '=' is actually drawn, as (right, middle) inside the crop (to place it),
     and the colour of the pen it was drawn with (to colour the answer)."""
@@ -44,12 +44,13 @@ def measure_layout(png: bytes, focus: tuple[int, int]):
         from ink_cleanup import background_colour, equals_ink_colour, locate_equals, measure_writing_height
         with Image.open(io.BytesIO(png)) as image:
             rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
-        located = locate_equals(rgb, focus)
+        # F9 uses wherever the pen hovers, so look further for the "=" it meant
+        located = locate_equals(rgb, focus, (400, 110) if wide else (90, 70))
         # measure around the real '=' when it was found: the band is narrow
         page = background_colour(rgb)
         dark = (0.299 * page[0] + 0.587 * page[1] + 0.114 * page[2]) < 128
         return (measure_writing_height(rgb, located or focus), located,
-                equals_ink_colour(rgb, focus), dark)
+                equals_ink_colour(rgb, located or focus), dark)
     except Exception:  # layout is cosmetic: never let it block the paste
         log.debug("Could not measure the handwriting", exc_info=True)
         return None, None, None, False
@@ -99,7 +100,8 @@ class InkEquals:
             gate=self.pipeline_armed,
         )
         self.pointer = PointerListener(self.detector, gate=self.pipeline_armed,
-                                       cursor=capture.get_cursor_pos)
+                                       cursor=capture.get_cursor_pos,
+                                       on_blocked=self.stroke_ignored)
         self.hotkeys = None
         self.tray = Tray(
             self.state,
@@ -124,6 +126,20 @@ class InkEquals:
     def pipeline_armed(self) -> bool:
         """The single cheap check every stylus event passes through."""
         return self.state.is_enabled and self.gate.is_open()
+
+    _last_ignored_log = 0.0
+
+    def stroke_ignored(self) -> None:
+        """A pen-down was ignored while InkEquals is ON: say which window was in front.
+
+        Rate-limited, so writing elsewhere does not flood the log.
+        """
+        if not self.state.is_enabled or time.monotonic() - self._last_ignored_log < 10:
+            return
+        self._last_ignored_log = time.monotonic()
+        info = capture.foreground_window_info()
+        log.info("Pen stroke ignored: the window in front is not OneNote (class=%r title=%r program=%r)",
+                 info["class_name"], info["title"], capture.window_process_name(info["hwnd"]))
 
     # ---------------------------------------------------------------- actions
     def toggle(self) -> None:
@@ -182,7 +198,7 @@ class InkEquals:
             png, box, point = capture.capture_left_of_cursor(self.config.get("capture", {}), point)
             focus = (point[0] - box[0], point[1] - box[1])  # the '=' inside the crop
             result = self.solver.solve_png(png, focus)
-            writing_px, located, pen_colour, dark_page = measure_layout(png, focus)
+            writing_px, located, pen_colour, dark_page = measure_layout(png, focus, wide=anchor is None)
             del png  # the screenshot lived in memory only; drop it as soon as it is read
             drawn_equals = None
             if located is not None:

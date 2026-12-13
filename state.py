@@ -48,6 +48,7 @@ DEFAULTS: dict[str, Any] = {
         # Store app (OneNote for Windows 10) and the Microsoft 365 desktop app (ONENOTE.EXE)
         "class_names": ["ApplicationFrameWindow", "Windows.UI.Core.CoreWindow", "Framework::CFrame"],
         "title_contains": ["OneNote"],
+        "process_names": ["onenote.exe"],   # any window of these programs counts (e.g. the Pen Toolbar)
     },
     "detector": {
         "stroke_window_ms": 900,            # both "=" strokes must land inside this

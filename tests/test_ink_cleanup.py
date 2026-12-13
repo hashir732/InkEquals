@@ -192,3 +192,25 @@ def test_no_equals_means_no_pen_colour():
     rgb = page()
     stroke(rgb, 100, 600, 30, 4)
     assert equals_ink_colour(rgb, (749, 115)) is None
+
+
+def test_any_onenote_window_counts_as_onenote(monkeypatch):
+    import capture
+    monkeypatch.setattr(capture, "foreground_window_info",
+                        lambda: {"hwnd": 1, "class_name": "MsoCommandBar", "title": "Pen Toolbar"})
+    monkeypatch.setattr(capture, "window_process_name", lambda hwnd: "onenote.exe")
+    assert capture.is_target_window_active({"enabled": True, "class_names": ["Framework::CFrame"],
+                                            "title_contains": ["OneNote"], "process_names": ["onenote.exe"]})
+    monkeypatch.setattr(capture, "window_process_name", lambda hwnd: "notepad.exe")
+    assert not capture.is_target_window_active({"enabled": True, "class_names": ["Framework::CFrame"],
+                                                "title_contains": ["OneNote"], "process_names": ["onenote.exe"]})
+
+
+def test_f9_finds_an_equals_further_from_the_pen():
+    from ink_cleanup import locate_equals
+    rgb = page()
+    stroke(rgb, 100, 300, 30, 4)
+    draw_equals(rgb, 400, 115)                     # '=' ends at x=400
+    pen = (700, 180)                               # pen hovering 300 px right, 65 px lower
+    assert locate_equals(rgb, pen) is None         # normal search: too far
+    assert locate_equals(rgb, pen, (400, 110)) is not None

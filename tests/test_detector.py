@@ -114,3 +114,12 @@ def test_events_keep_the_watchdog_quiet_even_while_off():
     listener._last_event = 0.0
     listener._on_move(5, 5)
     assert listener._last_event > 0.0
+
+
+def test_an_ignored_pen_down_is_reported():
+    from detector import PointerListener
+    told = []
+    listener = PointerListener(make_detector([]), gate=lambda: False, on_blocked=lambda: told.append(1))
+    listener._on_click(5, 5, None, True)
+    listener._on_click(5, 5, None, False)          # pen-up is not reported again
+    assert told == [1]

@@ -98,22 +98,46 @@ def foreground_window_info() -> dict[str, Any]:
         return {"hwnd": hwnd, "class_name": "", "title": ""}
 
 
+def window_process_name(hwnd: int) -> str:
+    """File name of the program that owns *hwnd* (e.g. 'onenote.exe'), or ''."""
+    if not hwnd or not IS_WINDOWS:
+        return ""
+    try:
+        pid = ctypes.c_ulong()
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ""
+        try:
+            size = ctypes.c_ulong(512)
+            buffer = ctypes.create_unicode_buffer(size.value)
+            if ctypes.windll.kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+                return buffer.value.rsplit("\\", 1)[-1].lower()
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+    except (AttributeError, OSError):  # pragma: no cover
+        pass
+    return ""
+
+
 def is_target_window_active(guard_cfg: dict[str, Any]) -> bool:
     """True when OneNote owns the foreground window (or the guard is disabled).
 
-    OneNote for Windows 10 is a UWP app, so it is hosted inside an
-    ``ApplicationFrameWindow`` whose title ends with the notebook name plus
-    "OneNote"; matching on class *and* title keeps other UWP apps out.
+    Any window of the OneNote program counts - including its floating Pen
+    Toolbar, which can be the active window while you write. For OneNote for
+    Windows 10 (a Store app hosted in ApplicationFrameWindow) the window class
+    and a title containing "OneNote" are matched instead.
     """
     if not guard_cfg.get("enabled", True):
         return True
     info = foreground_window_info()
+    programs = [p.lower() for p in guard_cfg.get("process_names", ["onenote.exe"])]
+    if programs and window_process_name(info["hwnd"]) in programs:
+        return True
     classes = [c.lower() for c in guard_cfg.get("class_names", [])]
     titles = [t.lower() for t in guard_cfg.get("title_contains", [])]
     class_ok = not classes or info["class_name"].lower() in classes
     title_ok = not titles or any(t in info["title"].lower() for t in titles)
-    if not (class_ok and title_ok):
-        log.debug("Window guard blocked: class=%r title=%r", info["class_name"], info["title"])
     return class_ok and title_ok
 
 

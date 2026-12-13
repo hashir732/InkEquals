@@ -29,6 +29,9 @@
     ],
     "title_contains": [
       "OneNote"
+    ],
+    "process_names": [
+      "onenote.exe"
     ]
   },
   "detector": {

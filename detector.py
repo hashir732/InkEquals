@@ -237,10 +237,12 @@ class PointerListener:
     WATCH_SECONDS = 2.0
 
     def __init__(self, detector: EqualsDetector, gate: Callable[[], bool],
-                 cursor: Callable[[], tuple[int, int]] | None = None) -> None:
+                 cursor: Callable[[], tuple[int, int]] | None = None,
+                 on_blocked: Callable[[], None] | None = None) -> None:
         self.detector = detector
         self.gate = gate
         self.cursor = cursor          # reads the real pointer position, for the watchdog
+        self.on_blocked = on_blocked  # told when a pen-down is ignored by the gate
         self._listener = None
         self._last_event = time.monotonic()
         self._lock = threading.Lock()
@@ -306,6 +308,8 @@ class PointerListener:
     def _on_click(self, x: int, y: int, button, pressed: bool) -> None:
         self._last_event = time.monotonic()
         if not self.gate():
+            if pressed and self.on_blocked is not None:
+                self.on_blocked()
             return
         if mouse is not None and button != mouse.Button.left:
             return
