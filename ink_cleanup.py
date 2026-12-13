@@ -250,7 +250,7 @@ def select_equation(blobs: list[Blob], focus: tuple[int, int]) -> list[Blob]:
     return kept
 
 
-def _find_drawn_equals(rgb: np.ndarray, focus: tuple[int, int]):
+def _find_drawn_equals(rgb: np.ndarray, focus: tuple[int, int], reach: tuple[int, int] = (90, 70)):
     """The two bars of the '=' drawn near *focus*: (labels, strength, first, second) or None."""
     if ndimage is None:
         return None
@@ -264,7 +264,7 @@ def _find_drawn_equals(rgb: np.ndarray, focus: tuple[int, int]):
                   int((labels[box] == i).sum()))
              for i, box in enumerate(ndimage.find_objects(labels), start=1) if box is not None]
     fx, fy = focus
-    bars = [b for b in blobs if b.is_bar and abs(b.right - fx) <= 90 and abs(b.cy - fy) <= 70]
+    bars = [b for b in blobs if b.is_bar and abs(b.right - fx) <= reach[0] and abs(b.cy - fy) <= reach[1]]
     best = None
     for i, first in enumerate(bars):
         for second in bars[i + 1:]:
@@ -280,14 +280,15 @@ def _find_drawn_equals(rgb: np.ndarray, focus: tuple[int, int]):
     return None if best is None else (labels, strength, best[1], best[2])
 
 
-def locate_equals(rgb: np.ndarray, focus: tuple[int, int]) -> tuple[int, int] | None:
+def locate_equals(rgb: np.ndarray, focus: tuple[int, int],
+                  reach: tuple[int, int] = (90, 70)) -> tuple[int, int] | None:
     """Where the '=' near *focus* is actually drawn: (right edge, vertical middle).
 
     The pen's reported position can sit tens of pixels away from the ink
     OneNote draws, so the paste is aligned to the ink found in the screenshot.
     None when no '=' is found.
     """
-    found = _find_drawn_equals(rgb, focus)
+    found = _find_drawn_equals(rgb, focus, reach)
     if found is None:
         return None
     _labels, _strength, first, second = found
