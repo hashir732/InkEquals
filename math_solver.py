@@ -341,7 +341,14 @@ class MathSolver:
         try:
             written = self._substitute(self.parse(parts[0]))
             simplified = self._evaluate(written)
-            if not getattr(simplified, "free_symbols", None):
+            letters = getattr(simplified, "free_symbols", None)
+            if not letters:
+                return fail
+            # Only ordinary algebra in plain letters: a misread page tends to
+            # produce Greek letters, symbols, logs, limits or trig.
+            if any(not re.fullmatch(r"[A-Za-z]", str(letter)) for letter in letters):
+                return fail
+            if not written.is_rational_function(*letters):
                 return fail
             factored = sympy.factor(simplified)
             expanded = sympy.expand(simplified)

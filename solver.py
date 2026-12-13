@@ -46,6 +46,7 @@ class SolveResult:
 SILENT_REASONS = frozenset({
     "low_confidence", "no_trailing_equals", "no_math",
     "parse_failed", "nothing_to_solve", "chained_equals", "unknown_symbols",
+    "too_many_unknowns",
 })
 
 
@@ -58,6 +59,7 @@ class Solver:
         except OcrConfigError as exc:
             raise SolverError(str(exc)) from exc
         self.math = MathSolver(config)
+        self.algebra_min_confidence = float(config.get("math", {}).get("algebra_min_confidence", 0.95))
         if not self.math.available:
             raise SolverError(
                 "SymPy is not installed (pip install sympy antlr4-python3-runtime)."
@@ -115,6 +117,10 @@ class Solver:
     def try_algebra(self, result: SolveResult) -> SolveResult:
         """Factorise/expand/simplify an expression whose letters have no value."""
         if result.ok or result.reason != "unknown_symbols" or not result.equation:
+            return result
+        if result.confidence < self.algebra_min_confidence:
+            log.info("Not rewriting %r: reading confidence %.2f is below %.2f",
+                     result.equation, result.confidence, self.algebra_min_confidence)
             return result
         outcome = self.math.rewrite_expression(result.equation)
         if not outcome.ok:

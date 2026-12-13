@@ -301,7 +301,10 @@ def test_expressions_without_values_are_rewritten(latex, expected):
     assert out.ok and out.output == expected
 
 
-@pytest.mark.parametrize("latex", ["x=", "\\Lambda=", "x^{2}+1=", "x+y=10="])
+@pytest.mark.parametrize("latex", ["x=", "\\Lambda=", "x^{2}+1=", "x+y=10=",
+                                   "-9 \\cdot \\ln kEq=",          # logs: not plain algebra
+                                   "\\Delta x + \\Delta x=",       # Greek letters
+                                   "\\sin x + \\sin x="])          # trig
 def test_nothing_useful_to_rewrite_gives_no_answer(latex):
     assert not solver().rewrite_expression(latex).ok
 

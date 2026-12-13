@@ -187,6 +187,21 @@ def test_pipeline_rewrites_an_expression_with_no_values():
     engine = Solver.__new__(Solver)
     from math_solver import MathSolver
     engine.math = MathSolver({"math": DEFAULTS["math"]})
-    stopped = SolveResult(valid=False, equation="x^{2}-5x+6=", reason="unknown_symbols", unknowns=("x",))
+    engine.algebra_min_confidence = 0.95
+    stopped = SolveResult(valid=False, equation="x^{2}-5x+6=", reason="unknown_symbols",
+                          unknowns=("x",), confidence=1.0)
     result = engine.try_algebra(stopped)
     assert result.ok and result.answer == "(x - 2)(x - 3)" and result.kind == "factorised"
+
+
+def test_unsure_readings_are_not_rewritten():
+    pytest.importorskip("sympy")
+    from math_solver import MathSolver
+    from solver import SolveResult, Solver
+    engine = Solver.__new__(Solver)
+    engine.math = MathSolver({"math": DEFAULTS["math"]})
+    engine.algebra_min_confidence = 0.95
+    # a real misread from the log: F9 pressed away from any equation
+    stopped = SolveResult(valid=False, equation="-9 \\cdot \\ln kEq=", reason="unknown_symbols",
+                          unknowns=("k", "q"), confidence=0.876)
+    assert not engine.try_algebra(stopped).ok
