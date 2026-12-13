@@ -1,13 +1,15 @@
 <#
-    InkEquals one-shot setup for Windows.
+    InkEquals installer for Windows - one step, run it once.
 
     Usage:
-      1. Unzip InkEquals, then right-click setup.ps1 -> "Run with PowerShell"
+      1. Install Python 3.13 from python.org (tick "Add python.exe to PATH").
+      2. Download and unzip InkEquals, then right-click setup.ps1 -> "Run with PowerShell"
          (or:  powershell -ExecutionPolicy Bypass -File setup.ps1 )
 
-    It creates a virtual environment, installs dependencies, creates
-    config.json, downloads the free offline OCR models (~420 MB, once),
-    and runs the diagnostics. No account or API key is needed.
+    It creates a virtual environment, installs the dependencies, downloads the
+    free offline OCR models (about 1.3 GB of downloads, once), builds
+    InkEquals.exe, and adds Desktop and Start-menu shortcuts. No account or API
+    key is needed. Safe to run again: finished steps are skipped or resumed.
 #>
 
 $ErrorActionPreference = "Stop"
@@ -57,9 +59,11 @@ if ([Environment]::OSVersion.Platform -ne "Win32NT") {
 }
 Ok "Windows detected"
 
-$oneNote = Get-AppxPackage -Name "Microsoft.Office.OneNote" -ErrorAction SilentlyContinue
-if ($oneNote) { Ok "OneNote for Windows 10 is installed ($($oneNote.Version))" }
-else { Warn "Could not find the OneNote for Windows 10 Store app. InkEquals targets that version; the OneNote 2016/365 desktop app uses a different window class, which you can add to window_guard.class_names in config.json later." }
+$desktopOneNote = Test-Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\onenote.exe"
+$storeOneNote = Get-AppxPackage -Name "Microsoft.Office.OneNote" -ErrorAction SilentlyContinue
+if ($desktopOneNote) { Ok "OneNote (Microsoft 365 desktop app) is installed" }
+elseif ($storeOneNote) { Ok "OneNote for Windows 10 is installed" }
+else { Warn "OneNote was not found. Install OneNote from Microsoft 365 or the Microsoft Store before using InkEquals." }
 
 # --- 2. Virtual environment ------------------------------------------------
 Step "Creating the virtual environment (venv\)"
@@ -89,32 +93,55 @@ if (Test-Path ".\config.json") {
 }
 
 # --- 5. Offline OCR models -------------------------------------------------
-Step "Downloading the free offline OCR models (~420 MB, once)"
+Step "Downloading the free offline OCR models (about 1.3 GB, once - this is the slow part)"
 & $venvPython download_models.py
-if ($LASTEXITCODE -ne 0) { Warn "Model download did not finish. Run setup.ps1 again (or: venv\Scripts\python.exe download_models.py) - it resumes." }
-else { Ok "TexTeller and Pix2Text-MFR ready in models\" }
+if ($LASTEXITCODE -ne 0) { Die "Model download did not finish. Check your internet and run setup.ps1 again - it resumes where it stopped." }
+Ok "OCR models ready in models\"
 
-# --- 6. Diagnostics --------------------------------------------------------
-Step "Running diagnostics"
-& $venvPython main.py --diagnose
+# --- 6. Build InkEquals.exe ------------------------------------------------
+Step "Building InkEquals.exe (a few minutes)"
+& $venvPython -m pip install pyinstaller --quiet
+if ($LASTEXITCODE -ne 0) { Die "Could not install PyInstaller. Check your internet and run setup.ps1 again." }
+$running = Get-Process InkEquals -ErrorAction SilentlyContinue
+if ($running) {
+    Warn "InkEquals is running; closing it so it can be rebuilt"
+    $running | Stop-Process -Confirm:$false
+    Start-Sleep -Seconds 2
+}
+& $venvPython build_app.py
+if ($LASTEXITCODE -ne 0) { Die "Building the app failed - see the messages above." }
+$appDir = Join-Path $PSScriptRoot "dist\InkEquals"
+$appExe = Join-Path $appDir "InkEquals.exe"
+Start-Process -FilePath $appExe -ArgumentList "--self-test" -WorkingDirectory $appDir -Wait
+if ((Get-Content (Join-Path $appDir "inkequals.log") -Tail 5) -match "SELF-TEST PASSED") { Ok "InkEquals.exe built and its self-test passed" }
+else { Warn "InkEquals.exe was built but its self-test did not pass - see dist\InkEquals\inkequals.log" }
 
-Step "Done"
+# --- 7. Shortcuts ----------------------------------------------------------
+Step "Adding Desktop and Start-menu shortcuts"
+$shell = New-Object -ComObject WScript.Shell
+$places = @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("Programs"))
+foreach ($place in $places) {
+    $shortcut = $shell.CreateShortcut((Join-Path $place "InkEquals.lnk"))
+    $shortcut.TargetPath = $appExe
+    $shortcut.Arguments = "--enabled"
+    $shortcut.WorkingDirectory = $appDir
+    $shortcut.IconLocation = "$appExe,0"
+    $shortcut.Description = "InkEquals - solve handwritten equations in OneNote"
+    $shortcut.Save()
+}
+Ok "Shortcuts created: Desktop and Start menu -> InkEquals"
+
+Step "Done - InkEquals is installed"
 Write-Host @"
-Next steps:
+  Start it with the InkEquals shortcut on your Desktop (it starts switched ON).
 
-  1. Start it:            .\venv\Scripts\pythonw.exe main.py   (no console window)
-     or, to watch the log: .\venv\Scripts\python.exe main.py
+  1. Open OneNote and select a pen.
+  2. Write an equation ending in '=' and lift the pen, e.g.   7 x 8 =    or    2x + 6 = 14 =
+     The answer appears next to the '=' after 2-3 seconds, and your pen stays selected.
+  3. The small ON/OFF switch over OneNote (or Ctrl+8) pauses it while you take notes.
 
-  2. Open OneNote, write an equation ending in '=' with your pen and lift it.
-     Try these in order:  7 x 8 =      v = 12      1/2 m v^2 =      2x + 6 = 14 =
-
-  3. Click the ON/OFF switch over OneNote (or press Ctrl+8) to arm or pause it.
-     Pause it before taking ordinary notes.
-
-  If the crop looks wrong, run:
-     .\venv\Scripts\python.exe main.py --capture-test
-  and open the PNG in captures\ - your equation should sit against the right edge.
-  Delete it afterwards; normal solving never saves screenshots.
+  The app lives in: $appDir
 "@ -ForegroundColor White
 
-Read-Host "Press Enter to close"
+$start = Read-Host "Start InkEquals now? (Y/n)"
+if ($start -notmatch '^[nN]') { Start-Process -FilePath $appExe -ArgumentList "--enabled" -WorkingDirectory $appDir }
