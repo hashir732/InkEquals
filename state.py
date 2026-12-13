@@ -85,6 +85,7 @@ DEFAULTS: dict[str, Any] = {
         "session_variables": True,          # remember v = 12 for later expressions
         "read_definitions_above": True,     # unknown letters? look for 'v = 12' higher up the page
         "algebra": True,                    # no value anywhere? factorise / expand / simplify instead
+        "algebra_min_confidence": 0.95,     # only rewrite clearly read expressions (misreads score lower)
         "answer_style": "decimal",          # "decimal" 506.667 | "exact" 1520/3 | "both" 1520/3 ≈ 506.667
         "float_precision": 6,               # significant digits for decimal answers
         "max_solutions": 4,                 # roots pasted for a solved equation

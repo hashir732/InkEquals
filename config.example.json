@@ -70,6 +70,7 @@
     "session_variables": true,
     "read_definitions_above": true,
     "algebra": true,
+    "algebra_min_confidence": 0.95,
     "answer_style": "decimal",
     "float_precision": 6,
     "max_solutions": 4,

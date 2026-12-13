@@ -41,15 +41,18 @@ def measure_layout(png: bytes, focus: tuple[int, int]):
         import numpy as np
         from PIL import Image
 
-        from ink_cleanup import equals_ink_colour, locate_equals, measure_writing_height
+        from ink_cleanup import background_colour, equals_ink_colour, locate_equals, measure_writing_height
         with Image.open(io.BytesIO(png)) as image:
             rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
         located = locate_equals(rgb, focus)
         # measure around the real '=' when it was found: the band is narrow
-        return measure_writing_height(rgb, located or focus), located, equals_ink_colour(rgb, focus)
+        page = background_colour(rgb)
+        dark = (0.299 * page[0] + 0.587 * page[1] + 0.114 * page[2]) < 128
+        return (measure_writing_height(rgb, located or focus), located,
+                equals_ink_colour(rgb, focus), dark)
     except Exception:  # layout is cosmetic: never let it block the paste
         log.debug("Could not measure the handwriting", exc_info=True)
-        return None, None, None
+        return None, None, None, False
 
 
 class WindowGate:
@@ -95,7 +98,8 @@ class InkEquals:
                 "auto '=' detection", anchor=EqualsAnchor.from_strokes(first, second)),
             gate=self.pipeline_armed,
         )
-        self.pointer = PointerListener(self.detector, gate=self.pipeline_armed)
+        self.pointer = PointerListener(self.detector, gate=self.pipeline_armed,
+                                       cursor=capture.get_cursor_pos)
         self.hotkeys = None
         self.tray = Tray(
             self.state,
@@ -178,7 +182,7 @@ class InkEquals:
             png, box, point = capture.capture_left_of_cursor(self.config.get("capture", {}), point)
             focus = (point[0] - box[0], point[1] - box[1])  # the '=' inside the crop
             result = self.solver.solve_png(png, focus)
-            writing_px, located, pen_colour = measure_layout(png, focus)
+            writing_px, located, pen_colour, dark_page = measure_layout(png, focus)
             del png  # the screenshot lived in memory only; drop it as soon as it is read
             drawn_equals = None
             if located is not None:
@@ -221,7 +225,8 @@ class InkEquals:
             paste_at = drawn_equals or (anchor.paste_point if anchor is not None else point)
             inserted = self.inserter.insert(result.answer, paste_at, self.state.output_mode,
                                             restore_to=pointer, writing_px=writing_px,
-                                            dpi=capture.window_dpi(), colour=pen_colour)
+                                            dpi=capture.window_dpi(), colour=pen_colour,
+                                            dark_page=dark_page)
             if not inserted and announce:
                 self.notifier.notify("InkEquals", "Could not paste the answer")
                 return

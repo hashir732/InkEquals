@@ -127,7 +127,7 @@ class FakeTools:
         return True
 
 
-def _insert_with(monkeypatch, fake, fail_paste=False, colour=None):
+def _insert_with(monkeypatch, fake, fail_paste=False, colour=None, dark_page=False):
     import onenote_tools
     import inserter as mod
     monkeypatch.setattr(onenote_tools, "OneNoteTools", lambda: fake)
@@ -145,7 +145,7 @@ def _insert_with(monkeypatch, fake, fail_paste=False, colour=None):
         if fail_paste:
             raise RuntimeError("clipboard busy")
     monkeypatch.setattr(ins, "_paste", paste)
-    ok = ins.insert("4", (1000, 500), dpi=144, colour=colour)
+    ok = ins.insert("4", (1000, 500), dpi=144, colour=colour, dark_page=dark_page)
     _insert_with.copied = copied
     return ok, used
 
@@ -309,3 +309,16 @@ def test_answer_colour_reads_the_digits_on_screen():
     after[10:50, 20:30] = (255, 102, 227)          # digit core
     after[10:50, 19] = (140, 70, 130)              # anti-aliased edge
     assert answer_colour(after, (15, 5, 35, 55)) == (255, 102, 227)
+
+
+def test_dark_mode_colour_is_sent_pre_flipped(monkeypatch):
+    # measured: pink #ff66e3 pasted as-is showed as #99007d in OneNote dark mode
+    _insert_with(monkeypatch, FakeTools(), colour=(255, 102, 227), dark_page=True)
+    assert _insert_with.copied == [(153, 0, 125)]                     # #99007d
+
+
+def test_flipping_twice_gives_the_pen_colour_back():
+    from inserter import invert_lightness
+    for colour in [(255, 102, 227), (237, 235, 233), (231, 18, 37)]:
+        back = invert_lightness(invert_lightness(colour))
+        assert all(abs(a - b) <= 1 for a, b in zip(back, colour))

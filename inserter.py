@@ -148,6 +148,20 @@ def answer_box(before, after, threshold: int = 60) -> tuple[int, int, int, int] 
             max(p[2] for p in main), max(p[3] for p in main))
 
 
+def invert_lightness(colour: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Same hue and saturation, lightness flipped (HSL L -> 1 - L).
+
+    OneNote's dark mode shows text colours this way: pink #ff66e3 (70% light)
+    appears as #99007d (30% light). Applying it once more undoes it, so the
+    answer's colour is sent pre-flipped to appear exactly in the pen's colour.
+    """
+    import colorsys
+    r, g, b = (c / 255.0 for c in colour)
+    h, lightness, sat = colorsys.rgb_to_hls(r, g, b)
+    r, g, b = colorsys.hls_to_rgb(h, 1.0 - lightness, sat)
+    return tuple(int(round(c * 255)) for c in (r, g, b))
+
+
 def answer_colour(after, box: tuple[int, int, int, int]) -> tuple[int, int, int] | None:
     """Colour the pasted answer shows on screen: the solid middle of its glyphs."""
     import numpy as np
@@ -328,7 +342,7 @@ class Inserter:
     def insert(self, answer: str, anchor: tuple[int, int], output_mode: str = "text",
                restore_to: tuple[int, int] | None = None,
                writing_px: float | None = None, dpi: int = 96,
-               colour: tuple[int, int, int] | None = None) -> bool:
+               colour: tuple[int, int, int] | None = None, dark_page: bool = False) -> bool:
         """Paste *answer* just right of *anchor* (the middle of the '='). Returns success.
 
         *writing_px* is the measured handwriting height, used to size the answer;
@@ -339,6 +353,8 @@ class Inserter:
         points = self.font_size_pt(writing_px, dpi)
         if not self.cfg.get("match_pen_colour", True):
             colour = None
+        # what OneNote stores; in dark mode it displays text with lightness flipped
+        stored = invert_lightness(colour) if colour and dark_page else colour
         method = str(self.cfg.get("caret_method", "select_tool")).lower()
         # Switch OneNote to its Select tool first (remembering the pen in use),
         # so placing the cursor leaves no dot and no touch handle.
@@ -361,14 +377,14 @@ class Inserter:
             how = self._place_caret(target, select_on) if self.cfg.get("click_to_place_caret", True) else "none"
 
             if output_mode == "ink_image":
-                image = self._render_ink_image(answer, size_px=round(points * dpi / 72.0), colour=colour)
+                image = self._render_ink_image(answer, size_px=round(points * dpi / 72.0), colour=stored)
                 if image is None:
                     log.warning("Ink-image rendering unavailable; pasting as text instead.")
-                    self._copy_text(answer, points, colour)
+                    self._copy_text(answer, points, stored)
                 else:
                     self._copy_image(image)
             else:
-                self._copy_text(answer, points, colour)
+                self._copy_text(answer, points, stored)
 
             area = self._answer_area(target, points, dpi)
             before_paste = grab_patch(area)
