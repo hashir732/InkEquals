@@ -177,3 +177,18 @@ def test_coloured_ink_on_light_page_also_works():
     focus = draw_equals(rgb, 749, 115, PINK)
     clean = clean_crop(rgb, focus, margin=0)
     assert clean.shape[1] < 200 and (clean[:, :, 0] < 128).any()
+
+
+def test_pen_colour_is_read_from_the_equals_strokes():
+    from ink_cleanup import equals_ink_colour
+    rgb = page()
+    stroke(rgb, 100, 600, 30, 4, WHITE)             # other writing in white
+    pen = draw_equals(rgb, 700, 115, PINK)          # the '=' just drawn in pink
+    assert equals_ink_colour(rgb, pen) == PINK
+
+
+def test_no_equals_means_no_pen_colour():
+    from ink_cleanup import equals_ink_colour
+    rgb = page()
+    stroke(rgb, 100, 600, 30, 4)
+    assert equals_ink_colour(rgb, (749, 115)) is None

@@ -31,24 +31,25 @@ except ImportError:  # pragma: no cover
     keyboard = None  # type: ignore[assignment]
 
 
-def measure_layout(png: bytes, focus: tuple[int, int]) -> tuple[float | None, tuple[int, int] | None]:
-    """From the screenshot: the handwriting height (to size the answer) and where
-    the '=' is actually drawn, as (right, middle) inside the crop (to place it)."""
+def measure_layout(png: bytes, focus: tuple[int, int]):
+    """From the screenshot: the handwriting height (to size the answer), where
+    the '=' is actually drawn, as (right, middle) inside the crop (to place it),
+    and the colour of the pen it was drawn with (to colour the answer)."""
     try:
         import io
 
         import numpy as np
         from PIL import Image
 
-        from ink_cleanup import locate_equals, measure_writing_height
+        from ink_cleanup import equals_ink_colour, locate_equals, measure_writing_height
         with Image.open(io.BytesIO(png)) as image:
             rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
         located = locate_equals(rgb, focus)
         # measure around the real '=' when it was found: the band is narrow
-        return measure_writing_height(rgb, located or focus), located
+        return measure_writing_height(rgb, located or focus), located, equals_ink_colour(rgb, focus)
     except Exception:  # layout is cosmetic: never let it block the paste
         log.debug("Could not measure the handwriting", exc_info=True)
-        return None, None
+        return None, None, None
 
 
 class WindowGate:
@@ -177,7 +178,7 @@ class InkEquals:
             png, box, point = capture.capture_left_of_cursor(self.config.get("capture", {}), point)
             focus = (point[0] - box[0], point[1] - box[1])  # the '=' inside the crop
             result = self.solver.solve_png(png, focus)
-            writing_px, located = measure_layout(png, focus)
+            writing_px, located, pen_colour = measure_layout(png, focus)
             del png  # the screenshot lived in memory only; drop it as soon as it is read
             drawn_equals = None
             if located is not None:
@@ -218,7 +219,7 @@ class InkEquals:
             paste_at = drawn_equals or (anchor.paste_point if anchor is not None else point)
             inserted = self.inserter.insert(result.answer, paste_at, self.state.output_mode,
                                             restore_to=pointer, writing_px=writing_px,
-                                            dpi=capture.window_dpi())
+                                            dpi=capture.window_dpi(), colour=pen_colour)
             if not inserted and announce:
                 self.notifier.notify("InkEquals", "Could not paste the answer")
                 return

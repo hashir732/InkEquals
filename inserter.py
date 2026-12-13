@@ -148,6 +148,21 @@ def answer_box(before, after, threshold: int = 60) -> tuple[int, int, int, int] 
             max(p[2] for p in main), max(p[3] for p in main))
 
 
+def answer_colour(after, box: tuple[int, int, int, int]) -> tuple[int, int, int] | None:
+    """Colour the pasted answer shows on screen: the solid middle of its glyphs."""
+    import numpy as np
+    left, top, right, bottom = box
+    patch = after[top:bottom, left:right].reshape(-1, 3).astype(np.int16)
+    if patch.size == 0:
+        return None
+    page = np.median(after.reshape(-1, 3), axis=0)
+    distance = np.abs(patch - page).max(axis=1)
+    if distance.max() < 60:
+        return None
+    core = patch[distance >= np.percentile(distance[distance >= 60], 50)]
+    return tuple(int(round(c)) for c in np.median(core, axis=0))
+
+
 def _calibration_file():
     from state import APP_DIR
     return APP_DIR / ".paste_calibration.json"
@@ -272,7 +287,8 @@ class Inserter:
         return (round(x + int(self.cfg.get("offset_x", 0))),
                 round(y + int(self.cfg.get("offset_y", 0))))
 
-    def _learn_alignment(self, how: str, before, after, area, anchor, points: float, dpi: int) -> None:
+    def _learn_alignment(self, how: str, before, after, area, anchor, points: float, dpi: int,
+                         colour: tuple[int, int, int] | None = None) -> None:
         """Measure where the answer really landed and remember the error.
 
         The error is stored per placement method, in font-size units, and
@@ -292,6 +308,9 @@ class Inserter:
         error_x = (area[0] + left) - want_left
         error_y = (area[1] + (top + bottom) / 2) - anchor[1]
         log.info("Answer landed %+.0f px right and %+.0f px below where it should be", error_x, error_y)
+        shown = answer_colour(after, box)
+        if colour and shown:
+            log.info("Answer colour on screen #%02x%02x%02x (pen #%02x%02x%02x)", *shown, *colour)
         if how not in ("touch", "click"):
             return
         old_dx, old_dy = load_calibration().get(how, (0.0, 0.0))
@@ -308,14 +327,18 @@ class Inserter:
     # ------------------------------------------------------------- public API
     def insert(self, answer: str, anchor: tuple[int, int], output_mode: str = "text",
                restore_to: tuple[int, int] | None = None,
-               writing_px: float | None = None, dpi: int = 96) -> bool:
+               writing_px: float | None = None, dpi: int = 96,
+               colour: tuple[int, int, int] | None = None) -> bool:
         """Paste *answer* just right of *anchor* (the middle of the '='). Returns success.
 
         *writing_px* is the measured handwriting height, used to size the answer;
         *dpi* is the OneNote window's DPI. *restore_to* is where the pointer goes
-        back to afterwards (default: *anchor*).
+        back to afterwards (default: *anchor*). *colour* is the pen's colour as
+        shown on screen; the answer is pasted in it.
         """
         points = self.font_size_pt(writing_px, dpi)
+        if not self.cfg.get("match_pen_colour", True):
+            colour = None
         method = str(self.cfg.get("caret_method", "select_tool")).lower()
         # Switch OneNote to its Select tool first (remembering the pen in use),
         # so placing the cursor leaves no dot and no touch handle.
@@ -338,14 +361,14 @@ class Inserter:
             how = self._place_caret(target, select_on) if self.cfg.get("click_to_place_caret", True) else "none"
 
             if output_mode == "ink_image":
-                image = self._render_ink_image(answer, size_px=round(points * dpi / 72.0))
+                image = self._render_ink_image(answer, size_px=round(points * dpi / 72.0), colour=colour)
                 if image is None:
                     log.warning("Ink-image rendering unavailable; pasting as text instead.")
-                    self._copy_text(answer, points)
+                    self._copy_text(answer, points, colour)
                 else:
                     self._copy_image(image)
             else:
-                self._copy_text(answer, points)
+                self._copy_text(answer, points, colour)
 
             area = self._answer_area(target, points, dpi)
             before_paste = grab_patch(area)
@@ -357,7 +380,7 @@ class Inserter:
                 time.sleep(0.1)
             after_paste = grab_patch(area)
             if before_paste is not None and after_paste is not None:
-                self._learn_alignment(how, before_paste, after_paste, area, anchor, points, dpi)
+                self._learn_alignment(how, before_paste, after_paste, area, anchor, points, dpi, colour)
             return True
         except Exception:
             log.exception("Insertion failed")
@@ -431,7 +454,8 @@ class Inserter:
         log.debug("Placed caret at %s (fallback click)", point)
 
     # ------------------------------------------------------------- clipboard
-    def _copy_text(self, text: str, points: float | None = None) -> None:
+    def _copy_text(self, text: str, points: float | None = None,
+                   colour: tuple[int, int, int] | None = None) -> None:
         """Clipboard text; with *points*, also as HTML so OneNote keeps the size."""
         if win32clipboard is None:
             if pyperclip is None:
@@ -440,7 +464,8 @@ class Inserter:
             return
         html_format = win32clipboard.RegisterClipboardFormat("HTML Format")
         family = html.escape(str(self.cfg.get("font_family", "Calibri")), quote=True)
-        fragment = (f'<span style="font-family:{family};font-size:{points:g}pt">'
+        css_colour = f";color:#{colour[0]:02x}{colour[1]:02x}{colour[2]:02x}" if colour else ""
+        fragment = (f'<span style="font-family:{family};font-size:{points:g}pt{css_colour}">'
                     f"{html.escape(text)}</span>") if points else None
 
         def _write() -> None:
@@ -507,14 +532,15 @@ class Inserter:
         raise RuntimeError("No keyboard backend (install pynput or pywin32)")
 
     # ------------------------------------------------------------ ink image
-    def _render_ink_image(self, text: str, size_px: int | None = None):
+    def _render_ink_image(self, text: str, size_px: int | None = None,
+                          colour: tuple[int, int, int] | None = None):
         """Draw the answer in a handwriting font on a transparent canvas."""
         if Image is None or ImageDraw is None:
             return None
         ink_cfg = self.cfg.get("ink_image", {})
         size = int(size_px or ink_cfg.get("font_size", 44))
         padding = int(ink_cfg.get("padding", 10))
-        color = tuple(ink_cfg.get("color", [20, 20, 20, 255]))
+        color = (*colour, 255) if colour else tuple(ink_cfg.get("color", [20, 20, 20, 255]))
         font = None
         for candidate in (ink_cfg.get("font_path"), "C:/Windows/Fonts/segoesc.ttf",
                           "C:/Windows/Fonts/ink free.ttf", "C:/Windows/Fonts/comic.ttf"):

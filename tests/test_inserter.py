@@ -127,7 +127,7 @@ class FakeTools:
         return True
 
 
-def _insert_with(monkeypatch, fake, fail_paste=False):
+def _insert_with(monkeypatch, fake, fail_paste=False, colour=None):
     import onenote_tools
     import inserter as mod
     monkeypatch.setattr(onenote_tools, "OneNoteTools", lambda: fake)
@@ -136,7 +136,8 @@ def _insert_with(monkeypatch, fake, fail_paste=False):
     ins = inserter()
     used = []
     monkeypatch.setattr(ins, "_place_caret", lambda target, select_on=False: used.append(select_on) or "click")
-    monkeypatch.setattr(ins, "_copy_text", lambda text, points=None: None)
+    copied = []
+    monkeypatch.setattr(ins, "_copy_text", lambda text, points=None, colour=None: copied.append(colour))
     monkeypatch.setattr(ins, "_press_escape", lambda: None)
     monkeypatch.setattr(ins, "_move", lambda point: None)
 
@@ -144,7 +145,8 @@ def _insert_with(monkeypatch, fake, fail_paste=False):
         if fail_paste:
             raise RuntimeError("clipboard busy")
     monkeypatch.setattr(ins, "_paste", paste)
-    ok = ins.insert("4", (1000, 500), dpi=144)
+    ok = ins.insert("4", (1000, 500), dpi=144, colour=colour)
+    _insert_with.copied = copied
     return ok, used
 
 
@@ -253,3 +255,57 @@ def test_writing_height_is_measured_on_the_equals_line():
     rgb[103:106, 723:749] = 237               # the '=' just drawn
     rgb[115:118, 723:749] = 237
     assert measure_writing_height(rgb, (749, 116)) == pytest.approx(30, abs=1)
+
+
+# ------------------------------------------------------------- pen colour
+def test_answer_is_pasted_in_the_pen_colour(monkeypatch):
+    _insert_with(monkeypatch, FakeTools(), colour=(255, 102, 227))
+    assert _insert_with.copied == [(255, 102, 227)]
+
+
+def test_pen_colour_matching_can_be_turned_off(monkeypatch):
+    import onenote_tools
+    import inserter as mod
+    monkeypatch.setattr(onenote_tools, "OneNoteTools", lambda: FakeTools())
+    monkeypatch.setattr(mod, "grab_patch", lambda box: None)
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    ins = Inserter({"inserter": {**DEFAULTS["inserter"], "match_pen_colour": False}})
+    copied = []
+    monkeypatch.setattr(ins, "_place_caret", lambda target, select_on=False: "click")
+    monkeypatch.setattr(ins, "_copy_text", lambda text, points=None, colour=None: copied.append(colour))
+    for name in ("_paste", "_press_escape"):
+        monkeypatch.setattr(ins, name, lambda: None)
+    monkeypatch.setattr(ins, "_move", lambda point: None)
+    ins.insert("4", (1000, 500), dpi=144, colour=(255, 102, 227))
+    assert copied == [None]
+
+
+def test_clipboard_html_carries_the_colour(monkeypatch):
+    import inserter as mod
+    written = {}
+
+    class FakeClipboard:
+        @staticmethod
+        def RegisterClipboardFormat(name):
+            return 49000
+        @staticmethod
+        def SetClipboardText(text, fmt):
+            written["text"] = text
+        @staticmethod
+        def SetClipboardData(fmt, data):
+            written["html"] = data.decode("utf-8")
+        OpenClipboard = EmptyClipboard = CloseClipboard = staticmethod(lambda: None)
+
+    monkeypatch.setattr(mod, "win32clipboard", FakeClipboard)
+    monkeypatch.setattr(mod, "win32con", type("C", (), {"CF_UNICODETEXT": 13}))
+    inserter()._copy_text("4", 22.0, (255, 102, 227))
+    assert "color:#ff66e3" in written["html"] and written["text"] == "4"
+
+
+def test_answer_colour_reads_the_digits_on_screen():
+    np = pytest.importorskip("numpy")
+    from inserter import answer_colour
+    after = np.full((60, 80, 3), 32, dtype=np.uint8)
+    after[10:50, 20:30] = (255, 102, 227)          # digit core
+    after[10:50, 19] = (140, 70, 130)              # anti-aliased edge
+    assert answer_colour(after, (15, 5, 35, 55)) == (255, 102, 227)

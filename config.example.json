@@ -92,6 +92,7 @@
     "gap_em": 0.35,
     "caret_method": "select_tool",
     "dismiss_paste_options": true,
+    "match_pen_colour": true,
     "offset_x": 0,
     "offset_y": 0,
     "click_to_place_caret": true,

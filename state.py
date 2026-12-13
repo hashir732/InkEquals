@@ -103,6 +103,7 @@ DEFAULTS: dict[str, Any] = {
         "caret_method": "select_tool",      # "select_tool": switch to Select, click, switch your pen back
                                             # | "touch": touch tap | "click": plain click (draws a dot)
         "dismiss_paste_options": True,      # press Esc after pasting to close the "(Ctrl)" box
+        "match_pen_colour": True,           # paste the answer in the colour of the pen you wrote the '=' with
         "offset_x": 0,                      # extra nudge in pixels, after the automatic alignment
         "offset_y": 0,
         "click_to_place_caret": True,

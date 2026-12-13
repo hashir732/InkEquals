@@ -250,17 +250,12 @@ def select_equation(blobs: list[Blob], focus: tuple[int, int]) -> list[Blob]:
     return kept
 
 
-def locate_equals(rgb: np.ndarray, focus: tuple[int, int]) -> tuple[int, int] | None:
-    """Where the '=' near *focus* is actually drawn: (right edge, vertical middle).
-
-    The pen's reported position can sit tens of pixels away from the ink
-    OneNote draws, so the paste is aligned to the ink found in the screenshot.
-    Searches a little wider than the trigger search, because of that offset.
-    None when no '=' is found.
-    """
+def _find_drawn_equals(rgb: np.ndarray, focus: tuple[int, int]):
+    """The two bars of the '=' drawn near *focus*: (labels, strength, first, second) or None."""
     if ndimage is None:
         return None
-    mask = ink_strength(rgb) > INK_THRESHOLD
+    strength = ink_strength(rgb)
+    mask = strength > INK_THRESHOLD
     if not mask.any():
         return None
     # No dilation here: a tightly written '=' (bars ~9 px apart) would merge into one blob.
@@ -277,12 +272,45 @@ def locate_equals(rgb: np.ndarray, focus: tuple[int, int]) -> tuple[int, int] | 
             overlap = min(first.right, second.right) - max(first.left, second.left)
             similar = min(first.width, second.width) >= 0.5 * max(first.width, second.width)
             if 4 <= gap <= 40 and overlap > 0 and similar:
-                right = max(first.right, second.right) - 1   # last ink column
+                right = max(first.right, second.right) - 1
                 middle = (first.cy + second.cy) / 2
                 distance = abs(right - fx) + abs(middle - fy)
                 if best is None or distance < best[0]:
-                    best = (distance, right, round(middle))
-    return None if best is None else (best[1], best[2])
+                    best = (distance, first, second)
+    return None if best is None else (labels, strength, best[1], best[2])
+
+
+def locate_equals(rgb: np.ndarray, focus: tuple[int, int]) -> tuple[int, int] | None:
+    """Where the '=' near *focus* is actually drawn: (right edge, vertical middle).
+
+    The pen's reported position can sit tens of pixels away from the ink
+    OneNote draws, so the paste is aligned to the ink found in the screenshot.
+    None when no '=' is found.
+    """
+    found = _find_drawn_equals(rgb, focus)
+    if found is None:
+        return None
+    _labels, _strength, first, second = found
+    return max(first.right, second.right) - 1, round((first.cy + second.cy) / 2)
+
+
+def equals_ink_colour(rgb: np.ndarray, focus: tuple[int, int]) -> tuple[int, int, int] | None:
+    """The colour of the pen the '=' was drawn with, as shown on screen.
+
+    Uses the solid middle of the strokes (the strongest half of the pixels),
+    not their anti-aliased edges, which blend into the page. None when no '='
+    is found.
+    """
+    found = _find_drawn_equals(rgb, focus)
+    if found is None:
+        return None
+    labels, strength, first, second = found
+    stroke = np.isin(labels, [first.label, second.label])
+    if stroke.sum() < 6:
+        return None
+    core = stroke & (strength >= np.percentile(strength[stroke], 50))
+    colour = np.median(rgb[core].reshape(-1, 3), axis=0)
+    return tuple(int(round(c)) for c in colour)
 
 
 def measure_writing_height(rgb: np.ndarray, focus: tuple[int, int] | None = None) -> float | None:
