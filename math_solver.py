@@ -167,6 +167,26 @@ def tidy_output(text: str) -> str:
     return out
 
 
+def format_algebra(expr) -> str:
+    """An algebraic answer the way it is handwritten: (x - 2)(x - 3), x^2 + 2x + 1."""
+    if sympy is not None and isinstance(expr, sympy.Mul):
+        number, factors = expr.as_coeff_mul()
+        pieces = sorted((format_algebra(f) for f in factors), key=lambda t: (not t.startswith("("), t))
+        text = "".join(f"({p})" if not p.startswith("(") and any(op in p for op in " +-") else p
+                       for p in pieces)
+        if number == -1:
+            return "-" + text
+        return (format_algebra(number) if number != 1 else "") + text
+    if sympy is not None and isinstance(expr, sympy.Pow) and isinstance(expr.base, sympy.Add):
+        return f"({format_algebra(expr.base)})^{format_algebra(expr.exp)}"
+    text = sympy.sstr(expr, order="lex", full_prec=False) if sympy is not None else str(expr)
+    text = tidy_output(text)
+    text = re.sub(r"(?<![\w.])(\d+)\.0(?!\d)", r"\1", text)       # 5.0 -> 5
+    text = re.sub(r"(\d)\*(?=[A-Za-z(])", r"\1", text)             # 2*x -> 2x
+    text = re.sub(r"\)\*\(", ")(", text)                          # )*( -> )(
+    return text
+
+
 # ------------------------------------------------------------------- solver
 class MathSolver:
     """Evaluates, assigns and solves - and remembers variables for the session."""
@@ -178,6 +198,9 @@ class MathSolver:
         self.answer_style = str(math_cfg.get("answer_style", "decimal")).lower()
         #: "degrees": sin(30) = 0.5, as on a school calculator; "radians": sin(30) = -0.988
         self.angle_unit = str(math_cfg.get("angle_unit", "degrees")).lower()
+        #: An expression whose letters have no value is factorised, expanded or
+        #: simplified instead of being left unanswered.
+        self.algebra = bool(math_cfg.get("algebra", True))
         self.max_solutions = int(math_cfg.get("max_solutions", 4))
         self.use_session_vars = bool(math_cfg.get("session_variables", True))
         self.protected = tuple(math_cfg.get("protected_symbols", PROTECTED_NAMES))
@@ -299,6 +322,43 @@ class MathSolver:
         log.info("Stored session variable %s", note)
         return MathOutcome(ok=True, output=rendered, kind="assignment",
                            expression=body, detail=f"assigned {note}")
+
+    def rewrite_expression(self, latex: str) -> MathOutcome:
+        """'x^2 - 5x + 6 =' -> '(x - 2)(x - 3)': algebra for an expression whose
+        letters have no value.
+
+        Prefers a factorised form when factorising changes something, then the
+        simplified form, then the expanded form. A lone letter or anything that
+        cannot be rewritten gives no answer (nothing useful to paste).
+        """
+        body = strip_trailing_equals(latex)
+        fail = MathOutcome(ok=False, reason=REASON_UNKNOWN_SYMBOLS, expression=body or "")
+        if not self.algebra or not body:
+            return fail
+        parts = split_top_level_equals(body)
+        if len(parts) != 1:
+            return fail
+        try:
+            written = self._substitute(self.parse(parts[0]))
+            simplified = self._evaluate(written)
+            if not getattr(simplified, "free_symbols", None):
+                return fail
+            factored = sympy.factor(simplified)
+            expanded = sympy.expand(simplified)
+        except Exception:
+            return fail
+        same = lambda a, b: sympy.srepr(a) == sympy.srepr(b)
+        if isinstance(factored, sympy.Mul) and not same(factored, sympy.expand(written)) \
+                and any(isinstance(a, (sympy.Add, sympy.Pow)) for a in factored.args):
+            kind, result = "factorised", factored
+        elif not same(simplified, written):
+            kind, result = "simplified", simplified
+        elif not same(expanded, written):
+            kind, result = "expanded", expanded
+        else:
+            return fail
+        return MathOutcome(ok=True, output=format_algebra(result), kind=kind,
+                           expression=body, detail=f"{kind} {parts[0]!r}")
 
     def learn_definition(self, latex: str, wanted: set[str] | None = None) -> tuple[str, str] | None:
         """Store ``v = 12`` read from elsewhere on the page. Returns (name, value) or None.

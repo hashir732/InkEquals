@@ -69,6 +69,7 @@
   "math": {
     "session_variables": true,
     "read_definitions_above": true,
+    "algebra": true,
     "answer_style": "decimal",
     "float_precision": 6,
     "max_solutions": 4,

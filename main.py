@@ -203,6 +203,8 @@ class InkEquals:
                     if announce:
                         self.notifier.notify("InkEquals: using values from above",
                                              ", ".join(result.learned)[:120])
+            # 'x^2 - 5x + 6 =' with no value for x anywhere: answer with the algebra
+            result = self.solver.try_algebra(result)
             if not result.ok:
                 if result.silent:
                     # Low OCR confidence, no trailing '=', unparseable scribble:

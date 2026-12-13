@@ -23,6 +23,7 @@ It also remembers variables you define, so a page of physics working builds on i
 | `0.5 * 10 * v^2 =` | `720` | substitutes `v = 12` automatically |
 | `2x + 6 = 14 =` | `x = 4` | solves for the single unknown |
 | `x^2 - 5x + 6 = 0 =` | `x = 2, 3` | both roots |
+| `x^2 - 5x + 6 =` | `(x - 2)(x - 3)` | no value for `x`: factorised |
 | `1520 ÷ 3 =` | `506.667` | decimal (`math.answer_style`: `"exact"` gives `1520/3`, `"both"` gives `1520/3 ≈ 506.667`) |
 
 ---
@@ -213,6 +214,8 @@ The OCR hands back LaTeX such as `2x + 6 = 14 =`. InkEquals strips **only the fi
 **Inner `=` with a bare symbol on the left that is absent on the right → assignment.** `v = 12 =` and `a = 9.8 * 2 =` both store a value (`12`, `19.6`) and paste it. Reassignment overwrites. Definitions chain, so `a = 2 =` then `b = a + 1 =` makes `a * b =` paste `6`. `pi`, `E` and `I` stay mathematical constants unless you explicitly assign them, so `2 * pi =` is never ruined by a stray variable.
 
 **Any other inner `=` → solve.** Both sides are parsed, session variables substituted, and the remaining free symbols inspected. Exactly one unknown is solved with `sympy.solve` and pasted as `x = 4`, or `x = 2, 3` for multiple roots (real roots first, capped at `math.max_solutions`). Zero unknowns or more than one, and InkEquals pastes nothing rather than guessing.
+
+**Letters with no value anywhere → algebra.** `x^2 - 5x + 6 =` pastes `(x - 2)(x - 3)`, `(x + 1)^2 =` pastes `x^2 + 2x + 1`, `5x + 5x =` pastes `10x` (factorised if possible, else simplified, else expanded; `math.algebra`). To get the roots instead, write `x^2 - 5x + 6 = 0 =`.
 
 **Values written further up the page are found automatically.** If `1/2 m v^2 =` has letters with no stored value, InkEquals reads the lines above it (nearest first, up to `capture.look_above_px`) for definitions such as `v = 12` and `m = 3` — written with or without a final `=` — uses them, and remembers them. Each line read adds about 1.5 s; it stops as soon as every letter has a value (`math.read_definitions_above`).
 

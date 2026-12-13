@@ -179,3 +179,14 @@ def test_rendered_equation_is_read_and_solved(engine):
     result = Solver(config).solve_png(buffer.getvalue())
     assert result.ok, result
     assert result.answer == "x = 4"
+
+
+def test_pipeline_rewrites_an_expression_with_no_values():
+    pytest.importorskip("sympy")
+    from solver import SolveResult, Solver
+    engine = Solver.__new__(Solver)
+    from math_solver import MathSolver
+    engine.math = MathSolver({"math": DEFAULTS["math"]})
+    stopped = SolveResult(valid=False, equation="x^{2}-5x+6=", reason="unknown_symbols", unknowns=("x",))
+    result = engine.try_algebra(stopped)
+    assert result.ok and result.answer == "(x - 2)(x - 3)" and result.kind == "factorised"

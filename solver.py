@@ -112,6 +112,18 @@ class Solver:
             confidence=confidence, detail=outcome.detail, learned=learned,
         )
 
+    def try_algebra(self, result: SolveResult) -> SolveResult:
+        """Factorise/expand/simplify an expression whose letters have no value."""
+        if result.ok or result.reason != "unknown_symbols" or not result.equation:
+            return result
+        outcome = self.math.rewrite_expression(result.equation)
+        if not outcome.ok:
+            return result
+        log.info("%s -> %s (%s)", result.equation, outcome.output, outcome.kind)
+        return SolveResult(valid=True, equation=result.equation, answer=outcome.output,
+                           kind=outcome.kind, confidence=result.confidence,
+                           detail=outcome.detail, learned=result.learned)
+
     # ------------------------------------------------------- page definitions
     def fill_from_page(self, result: SolveResult, png_above: bytes, max_pieces: int = 4,
                        writing_px: float | None = None) -> SolveResult:

@@ -285,3 +285,33 @@ def test_missing_trailing_equals_is_refused():
 def test_chained_equals_is_refused():
     out = solver().solve_latex("a = b = c =")
     assert not out.ok and out.reason == "chained_equals"
+
+
+# ------------------------------------------------------------------- algebra
+@pytest.mark.parametrize("latex, expected", [
+    ("x^{2}-5x+6=", "(x - 2)(x - 3)"),           # factorised
+    ("x^{2}-9=", "(x + 3)(x - 3)"),
+    ("ab+ac=", "a(b + c)"),
+    ("(x+1)^{2}=", "x^2 + 2x + 1"),              # expanded
+    ("5x+5x=", "10x"),                           # simplified
+    ("0.5 \\cdot 10 \\cdot q^{2}=", "5q^2"),
+])
+def test_expressions_without_values_are_rewritten(latex, expected):
+    out = solver().rewrite_expression(latex)
+    assert out.ok and out.output == expected
+
+
+@pytest.mark.parametrize("latex", ["x=", "\\Lambda=", "x^{2}+1=", "x+y=10="])
+def test_nothing_useful_to_rewrite_gives_no_answer(latex):
+    assert not solver().rewrite_expression(latex).ok
+
+
+def test_algebra_can_be_turned_off():
+    assert not solver(algebra=False).rewrite_expression("x^{2}-5x+6=").ok
+
+
+def test_numbers_still_come_first():
+    # with a stored value the expression is evaluated, not rewritten
+    engine = solver()
+    engine.solve_latex("x = 4 =")
+    assert engine.solve_latex("x^{2}-5x+6=").output == "2"
