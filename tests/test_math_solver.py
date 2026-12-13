@@ -318,3 +318,15 @@ def test_numbers_still_come_first():
     engine = solver()
     engine.solve_latex("x = 4 =")
     assert engine.solve_latex("x^{2}-5x+6=").output == "2"
+
+
+def test_latex_commands_are_not_variables():
+    # a real misread: '\\vert' became a variable 'vert' and was "solved"
+    out = solver().solve_latex("50 \\vert \\frac{1}{70}=70-50=")
+    assert not out.ok and out.reason == "odd_symbols"
+
+
+@pytest.mark.parametrize("latex, expected", [
+    ("70-50=", "20"), ("v_{0}=3=", "3"), ("2\\theta=60=", "theta = 30")])
+def test_real_variables_still_work(latex, expected):
+    assert solver().solve_latex(latex).output == expected

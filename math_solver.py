@@ -37,6 +37,14 @@ REASON_TOO_MANY_UNKNOWNS = "too_many_unknowns"
 REASON_NO_SOLUTION = "no_solution"
 REASON_UNAVAILABLE = "solver_unavailable"
 REASON_UNKNOWN_SYMBOLS = "unknown_symbols"
+REASON_ODD_SYMBOLS = "odd_symbols"
+
+#: Variable names a handwritten equation can contain: one letter (optionally
+#: subscripted, v_0) or a Greek letter. Anything longer (e.g. "vert" from
+#: LaTeX \\vert) comes from a misread, not from the page.
+_VARIABLE_RE = re.compile(r"^[A-Za-z](_\{?[A-Za-z0-9]+\}?)?$")
+_GREEK = frozenset("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi "
+                   "omicron pi rho sigma tau upsilon phi chi psi omega".split())
 
 #: Constants that stay constants unless the user explicitly assigns them.
 #: Both "e" and "E" are Euler's number (handwritten e is usually lower case).
@@ -260,8 +268,21 @@ class MathSolver:
                                error=str(exc))
 
     # ------------------------------------------------------------- branches
+    def _odd_symbols(self, *exprs) -> list[str]:
+        """Names that cannot be a handwritten variable (a sign of a misread)."""
+        names = set()
+        for expr in exprs:
+            names |= {str(s) for s in getattr(expr, "free_symbols", set())}
+        return sorted(n for n in names
+                      if not _VARIABLE_RE.match(n) and n.lower() not in _GREEK and n not in self.protected)
+
     def _evaluate_expression(self, text: str, body: str) -> MathOutcome:
-        expr = self._substitute(self.parse(text))
+        parsed = self.parse(text)
+        odd = self._odd_symbols(parsed)
+        if odd:
+            return MathOutcome(ok=False, reason=REASON_ODD_SYMBOLS, expression=body,
+                               detail=f"not a handwritten variable: {', '.join(odd)}")
+        expr = self._substitute(parsed)
         value = self._evaluate(expr)
         unknown = sorted(str(s) for s in getattr(value, "free_symbols", set()))
         if unknown:
@@ -276,6 +297,10 @@ class MathSolver:
     def _handle_equation(self, lhs_text: str, rhs_text: str, body: str) -> MathOutcome:
         lhs = self.parse(lhs_text)
         rhs = self.parse(rhs_text)
+        odd = self._odd_symbols(lhs, rhs)
+        if odd:
+            return MathOutcome(ok=False, reason=REASON_ODD_SYMBOLS, expression=body,
+                               detail=f"not a handwritten variable: {', '.join(odd)}")
 
         if self._is_assignment(lhs, rhs, lhs_text):
             return self._assign(lhs, rhs, body)
