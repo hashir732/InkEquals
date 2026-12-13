@@ -408,7 +408,10 @@ class Inserter:
             return False
         finally:
             if tools is not None and previous_tool:
-                time.sleep(0.15)  # let OneNote finish the paste before switching tools
+                # Leave the text box first: OneNote ignores the pen button while
+                # the answer's text box is still being edited.
+                self._press_escape()
+                time.sleep(0.15)
                 if tools.restore(previous_tool):
                     log.info("Switched OneNote back to %r", previous_tool)
                 else:
