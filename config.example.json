@@ -35,7 +35,7 @@
     ]
   },
   "detector": {
-    "stroke_window_ms": 900,
+    "stroke_window_ms": 2000,
     "debounce_ms": 350,
     "min_stroke_px": 8,
     "max_stroke_px": 170,

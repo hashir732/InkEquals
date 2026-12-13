@@ -51,7 +51,7 @@ DEFAULTS: dict[str, Any] = {
         "process_names": ["onenote.exe"],   # any window of these programs counts (e.g. the Pen Toolbar)
     },
     "detector": {
-        "stroke_window_ms": 900,            # both "=" strokes must land inside this
+        "stroke_window_ms": 2000,           # both "=" strokes must land inside this (measured: ~1.5-1.7 s)
         "debounce_ms": 350,                 # quiet time after the 2nd stroke before solving
         "min_stroke_px": 8,
         "max_stroke_px": 170,

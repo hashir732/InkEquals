@@ -136,7 +136,7 @@ class EqualsDetector:
         """Why two strokes are not an '=' sign, or None if they are."""
         cfg = self.cfg
         gap_ms = (second.t_end - first.t_end) * 1000.0
-        window = float(cfg.get("stroke_window_ms", 900))
+        window = float(cfg.get("stroke_window_ms", 2000))
         if gap_ms < 0 or gap_ms > window:
             return f"second stroke came {gap_ms:.0f} ms after the first (max {window:.0f})"
         for label, stroke in (("first", first), ("second", second)):
@@ -184,7 +184,7 @@ class EqualsDetector:
             if reason is not None:
                 # Only worth reporting when both strokes were short dashes:
                 # ordinary handwriting produces a rejection on every stroke.
-                close_in_time = stroke.t_end - previous.t_end <= 3 * float(self.cfg.get("stroke_window_ms", 900)) / 1000
+                close_in_time = stroke.t_end - previous.t_end <= 3 * float(self.cfg.get("stroke_window_ms", 2000)) / 1000
                 if close_in_time and all(s.width <= 200 and s.height <= 40 and s.height <= s.width
                                          for s in (previous, stroke)):
                     log.info("Two short strokes not counted as '=': %s", reason)
