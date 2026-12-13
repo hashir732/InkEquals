@@ -118,12 +118,14 @@ def grab_patch(box: tuple[int, int, int, int]):
         return None
 
 
-def answer_box(before, after, threshold: int = 60) -> tuple[int, int, int, int] | None:
+def answer_box(before, after, threshold: int = 60,
+               max_height: float | None = None) -> tuple[int, int, int, int] | None:
     """Bounding box (left, top, right, bottom) of the pasted answer's main glyphs.
 
     Compares the same screen region before and after pasting. Thin vertical
-    marks (the blinking text cursor) and small pieces (commas, '.', '=') are
-    ignored; the box covers the tallest glyphs, i.e. the digits.
+    marks (the blinking text cursor), thin lines and anything taller than
+    *max_height* (OneNote's text-box frame), and small pieces (commas, '.', '=')
+    are ignored; the box covers the tallest glyphs, i.e. the digits.
     """
     try:
         import numpy as np
@@ -137,7 +139,9 @@ def answer_box(before, after, threshold: int = 60) -> tuple[int, int, int, int] 
         if box is None:
             continue
         height, width = box[0].stop - box[0].start, box[1].stop - box[1].start
-        if width <= 3 or height * width < 12:      # text cursor, specks
+        if width <= 3 or height <= 3 or height * width < 12:   # text cursor, frame lines, specks
+            continue
+        if max_height is not None and height > max_height:      # the text box, not a glyph
             continue
         pieces.append((box[1].start, box[0].start, box[1].stop, box[0].stop))
     if not pieces:
@@ -308,7 +312,8 @@ class Inserter:
         The error is stored per placement method, in font-size units, and
         blended in gradually; implausible measurements are ignored.
         """
-        box = answer_box(before, after)
+        em_guess = points * dpi / 72.0 * (float(self.cfg.get("page_zoom", 1.0)) or 1.0)
+        box = answer_box(before, after, max_height=1.3 * em_guess)
         if box is None:
             log.warning("Could not see the pasted answer near the '=' (it may have landed elsewhere)")
             return

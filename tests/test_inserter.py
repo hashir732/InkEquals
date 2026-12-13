@@ -322,3 +322,13 @@ def test_flipping_twice_gives_the_pen_colour_back():
     for colour in [(255, 102, 227), (237, 235, 233), (231, 18, 37)]:
         back = invert_lightness(invert_lightness(colour))
         assert all(abs(a - b) <= 1 for a, b in zip(back, colour))
+
+
+def test_answer_box_ignores_onenotes_text_box_frame():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    from inserter import answer_box
+    before, after = _paste_frames(np, caret=False, comma=False)   # digits rows 40-70
+    after[5:115, 20:24] = 235          # tall frame edge
+    after[5:8, 20:190] = 235           # frame top line
+    assert answer_box(before, after, max_height=40) == (60, 40, 110, 70)
