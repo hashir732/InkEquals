@@ -51,7 +51,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "detector": {
         "stroke_window_ms": 900,            # both "=" strokes must land inside this
-        "debounce_ms": 500,                 # quiet time after the 2nd stroke
+        "debounce_ms": 350,                 # quiet time after the 2nd stroke before solving
         "min_stroke_px": 8,
         "max_stroke_px": 170,
         "max_stroke_height_px": 26,
@@ -101,7 +101,7 @@ DEFAULTS: dict[str, Any] = {
         "page_zoom": 1.0,                   # OneNote zoom (1.5 = 150%) so sizes stay true when zoomed
         "gap_em": 0.35,                     # space between the '=' and the answer
         "caret_method": "touch",            # "touch": tap to place the cursor (no ink dot) | "click"
-        "undo_ink_dot": True,               # if placing the cursor drew a dot, undo just that dot
+        "dismiss_paste_options": True,      # press Esc after pasting to close the "(Ctrl)" box
         "offset_x": 0,                      # extra nudge in pixels, after the automatic alignment
         "offset_y": 0,
         "click_to_place_caret": True,

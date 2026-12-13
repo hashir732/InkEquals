@@ -33,7 +33,7 @@
   },
   "detector": {
     "stroke_window_ms": 900,
-    "debounce_ms": 500,
+    "debounce_ms": 350,
     "min_stroke_px": 8,
     "max_stroke_px": 170,
     "max_stroke_height_px": 26,
@@ -90,6 +90,8 @@
     "font_family": "Calibri",
     "page_zoom": 1.0,
     "gap_em": 0.35,
+    "caret_method": "touch",
+    "dismiss_paste_options": true,
     "offset_x": 0,
     "offset_y": 0,
     "click_to_place_caret": true,
