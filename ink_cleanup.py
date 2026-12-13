@@ -171,6 +171,17 @@ def select_equation(blobs: list[Blob], focus: tuple[int, int]) -> list[Blob]:
     line = [b for b in candidates if b.top <= band_bottom and b.bottom >= band_top]
     if not line:
         return []
+    # A tall stroke through several rows (a divider, a long bracket, a margin
+    # line drawn by hand) is not part of the equation: left in, it would stretch
+    # the line over every row it crosses and pull their working in too.
+    heights = sorted(b.height for b in line if not b.is_bar)
+    if heights:
+        typical = heights[len(heights) // 2]
+        too_tall = max(2.5 * typical, 6 * d)
+        line = [b for b in line if b.height <= too_tall]
+        candidates = [b for b in candidates if b.height <= too_tall]
+        if not line:
+            return []
     line_top = min(b.top for b in line)
     line_bottom = max(b.bottom for b in line)
     chosen = {b.label: b for b in line}

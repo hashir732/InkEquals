@@ -214,3 +214,15 @@ def test_f9_finds_an_equals_further_from_the_pen():
     pen = (700, 180)                               # pen hovering 300 px right, 65 px lower
     assert locate_equals(rgb, pen) is None         # normal search: too far
     assert locate_equals(rgb, pen, (400, 110)) is not None
+
+
+def test_a_tall_divider_does_not_pull_in_other_rows():
+    rgb = page()
+    stroke(rgb, 5, 560, 230, 3)                   # hand-drawn divider through every row
+    stroke(rgb, 30, 600, 30, 20)                  # working on the row above
+    stroke(rgb, 100, 600, 30, 20)                 # the equation's row
+    stroke(rgb, 100, 640, 30, 20)
+    stroke(rgb, 180, 600, 30, 20)                 # working on the row below
+    focus = draw_equals(rgb, 749, 115)
+    clean = clean_crop(rgb, focus, margin=0)
+    assert clean.shape[0] <= 40                   # one row only
