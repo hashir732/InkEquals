@@ -226,33 +226,85 @@ class EqualsDetector:
 
 
 class PointerListener:
-    """Non-blocking pynput mouse/stylus listener wired to an EqualsDetector."""
+    """Non-blocking pynput mouse/stylus listener wired to an EqualsDetector.
 
-    def __init__(self, detector: EqualsDetector, gate: Callable[[], bool]) -> None:
+    Windows silently removes a low-level mouse hook whose callback is too slow
+    (e.g. while the OCR model loads and Python is busy). A watchdog notices
+    when the pointer moves on screen but no event has arrived, and reinstalls
+    the hook.
+    """
+
+    WATCH_SECONDS = 2.0
+
+    def __init__(self, detector: EqualsDetector, gate: Callable[[], bool],
+                 cursor: Callable[[], tuple[int, int]] | None = None) -> None:
         self.detector = detector
         self.gate = gate
+        self.cursor = cursor          # reads the real pointer position, for the watchdog
         self._listener = None
+        self._last_event = time.monotonic()
+        self._lock = threading.Lock()
+        self._stopping = threading.Event()
+        self._watchdog: threading.Thread | None = None
+        self.restarts = 0
 
     def start(self) -> None:
         if mouse is None:
             raise RuntimeError("Stroke detection requires pynput (pip install pynput)")
-        self._listener = mouse.Listener(on_click=self._on_click, on_move=self._on_move)
-        self._listener.daemon = True
-        self._listener.start()
+        self._install()
         log.info("Pointer listener started (Mode A: auto '=' detection)")
+        if self.cursor is not None and self._watchdog is None:
+            self._watchdog = threading.Thread(target=self._watch, name="pointer-watchdog", daemon=True)
+            self._watchdog.start()
+
+    def _install(self) -> None:
+        with self._lock:
+            if self._listener is not None:
+                try:
+                    self._listener.stop()
+                except Exception:  # pragma: no cover
+                    pass
+            self._listener = mouse.Listener(on_click=self._on_click, on_move=self._on_move)
+            self._listener.daemon = True
+            self._listener.start()
+            self._last_event = time.monotonic()
 
     def stop(self) -> None:
-        if self._listener is not None:
-            self._listener.stop()
-            self._listener = None
+        self._stopping.set()
+        with self._lock:
+            if self._listener is not None:
+                self._listener.stop()
+                self._listener = None
+
+    # watchdog -------------------------------------------------------------
+    def hook_seems_dead(self, moved: bool, now: float) -> bool:
+        """The pointer moved, yet no event arrived for a whole check period."""
+        return moved and now - self._last_event > self.WATCH_SECONDS
+
+    def _watch(self) -> None:
+        last = None
+        while not self._stopping.wait(self.WATCH_SECONDS):
+            try:
+                here = self.cursor()
+            except Exception:  # pragma: no cover
+                continue
+            moved = last is not None and here != last
+            last = here
+            if self.hook_seems_dead(moved, time.monotonic()):
+                self.restarts += 1
+                log.warning("Pen/mouse events stopped arriving (Windows dropped the hook); "
+                            "reconnecting (%d)", self.restarts)
+                self._install()
 
     # pynput callbacks -----------------------------------------------------
     def _on_move(self, x: int, y: int) -> None:
+        self._last_event = time.monotonic()
         if not self.gate():  # cheapest possible exit while OFF
             return
         self.detector.pointer_move(int(x), int(y))
 
     def _on_click(self, x: int, y: int, button, pressed: bool) -> None:
+        self._last_event = time.monotonic()
         if not self.gate():
             return
         if mouse is not None and button != mouse.Button.left:

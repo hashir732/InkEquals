@@ -97,3 +97,20 @@ def test_new_stroke_cancels_a_pending_solve():
     import time
     time.sleep(0.3)
     assert fired == []
+
+
+def test_watchdog_spots_a_dropped_hook():
+    from detector import PointerListener
+    listener = PointerListener(make_detector([]), gate=lambda: True, cursor=lambda: (0, 0))
+    listener._last_event = 100.0
+    assert listener.hook_seems_dead(moved=True, now=103.0)        # moved, nothing heard for 3 s
+    assert not listener.hook_seems_dead(moved=False, now=103.0)   # pen idle: fine
+    assert not listener.hook_seems_dead(moved=True, now=101.0)    # events still recent
+
+
+def test_events_keep_the_watchdog_quiet_even_while_off():
+    from detector import PointerListener
+    listener = PointerListener(make_detector([]), gate=lambda: False)
+    listener._last_event = 0.0
+    listener._on_move(5, 5)
+    assert listener._last_event > 0.0
