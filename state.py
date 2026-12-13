@@ -100,7 +100,8 @@ DEFAULTS: dict[str, Any] = {
         "font_family": "Calibri",
         "page_zoom": 1.0,                   # OneNote zoom (1.5 = 150%) so sizes stay true when zoomed
         "gap_em": 0.35,                     # space between the '=' and the answer
-        "caret_method": "touch",            # "touch": tap to place the cursor (no ink dot) | "click"
+        "caret_method": "select_tool",      # "select_tool": switch to Select, click, switch your pen back
+                                            # | "touch": touch tap | "click": plain click (draws a dot)
         "dismiss_paste_options": True,      # press Esc after pasting to close the "(Ctrl)" box
         "offset_x": 0,                      # extra nudge in pixels, after the automatic alignment
         "offset_y": 0,

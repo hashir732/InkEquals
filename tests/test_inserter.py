@@ -92,16 +92,79 @@ def _caret_inserter(monkeypatch, tap_ok=True):
     return ins, calls
 
 
-def test_the_cursor_is_placed_by_touch(monkeypatch):
+def test_with_select_mode_on_a_plain_click_places_the_cursor(monkeypatch):
+    ins, calls = _caret_inserter(monkeypatch)
+    assert ins._place_caret((500, 300), select_mode_on=True) == "click"
+    assert calls == {"click": 1, "tap": 0}
+
+
+def test_without_select_mode_a_touch_tap_avoids_the_ink_dot(monkeypatch):
     ins, calls = _caret_inserter(monkeypatch)
     assert ins._place_caret((500, 300)) == "touch"
     assert calls == {"click": 0, "tap": 1}
 
 
-def test_mouse_click_is_the_fallback_when_touch_is_unavailable(monkeypatch):
+def test_mouse_click_is_the_last_fallback(monkeypatch):
     ins, calls = _caret_inserter(monkeypatch, tap_ok=False)
     assert ins._place_caret((500, 300)) == "click"
     assert calls["click"] == 1
+
+
+class FakeTools:
+    """Stands in for OneNoteTools: records what was switched."""
+
+    def __init__(self, pen="Pen: White, 0.35 mm", select_ok=True):
+        self.pen, self.select_ok, self.restored = pen, select_ok, []
+
+    def current_tool(self):
+        return self.pen
+
+    def select_mode(self):
+        return self.select_ok
+
+    def restore(self, name):
+        self.restored.append(name)
+        return True
+
+
+def _insert_with(monkeypatch, fake, fail_paste=False):
+    import onenote_tools
+    import inserter as mod
+    monkeypatch.setattr(onenote_tools, "OneNoteTools", lambda: fake)
+    monkeypatch.setattr(mod, "grab_patch", lambda box: None)
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    ins = inserter()
+    used = []
+    monkeypatch.setattr(ins, "_place_caret", lambda target, select_on=False: used.append(select_on) or "click")
+    monkeypatch.setattr(ins, "_copy_text", lambda text, points=None: None)
+    monkeypatch.setattr(ins, "_press_escape", lambda: None)
+    monkeypatch.setattr(ins, "_move", lambda point: None)
+
+    def paste():
+        if fail_paste:
+            raise RuntimeError("clipboard busy")
+    monkeypatch.setattr(ins, "_paste", paste)
+    ok = ins.insert("4", (1000, 500), dpi=144)
+    return ok, used
+
+
+def test_your_pen_is_switched_back_after_pasting(monkeypatch):
+    fake = FakeTools()
+    ok, used = _insert_with(monkeypatch, fake)
+    assert ok and used == [True]                       # cursor placed with Select on
+    assert fake.restored == ["Pen: White, 0.35 mm"]
+
+
+def test_your_pen_is_switched_back_even_if_pasting_fails(monkeypatch):
+    fake = FakeTools()
+    ok, _ = _insert_with(monkeypatch, fake, fail_paste=True)
+    assert not ok and fake.restored == ["Pen: White, 0.35 mm"]
+
+
+def test_nothing_is_restored_when_no_pen_was_in_use(monkeypatch):
+    fake = FakeTools(pen=None)
+    _insert_with(monkeypatch, fake)
+    assert fake.restored == []
 
 
 def test_inkequals_never_presses_undo():

@@ -90,7 +90,7 @@
     "font_family": "Calibri",
     "page_zoom": 1.0,
     "gap_em": 0.35,
-    "caret_method": "touch",
+    "caret_method": "select_tool",
     "dismiss_paste_options": true,
     "offset_x": 0,
     "offset_y": 0,

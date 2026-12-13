@@ -48,6 +48,13 @@ def check_models() -> None:
         sys.exit("Models missing - run: python download_models.py\n  " + "\n  ".join(missing))
 
 
+def generate_uia_wrappers() -> None:
+    """comtypes writes its UI Automation wrappers on first use; make them now
+    so they are bundled (the packaged app cannot generate them reliably)."""
+    import comtypes.client
+    comtypes.client.GetModule("UIAutomationCore.dll")
+
+
 def run_pyinstaller(icon: Path) -> None:
     args = [
         sys.executable, "-m", "PyInstaller", str(ROOT / "main.py"),
@@ -66,6 +73,8 @@ def run_pyinstaller(icon: Path) -> None:
         "--collect-submodules", "antlr4",                  # sympy's LaTeX parser runtime
         "--collect-submodules", "sympy.parsing.latex",
         "--collect-all", "winotify",
+        "--collect-submodules", "comtypes.gen",            # generated UI Automation wrappers
+        "--hidden-import", "onenote_tools",                # imported lazily by inserter
         # development-only packages that must not end up in the app
         "--exclude-module", "pytest",
         "--exclude-module", "vulture",
@@ -99,6 +108,7 @@ def main() -> int:
     BUILD.mkdir(exist_ok=True)
     icon = BUILD / "inkequals.ico"
     make_icon(icon)
+    generate_uia_wrappers()
     run_pyinstaller(icon)
     copy_payload()
     print(f"\nBuilt {DIST / 'InkEquals.exe'}  ({folder_size(DIST):.0f} MB in total)")

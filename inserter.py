@@ -316,13 +316,26 @@ class Inserter:
         back to afterwards (default: *anchor*).
         """
         points = self.font_size_pt(writing_px, dpi)
-        method = str(self.cfg.get("caret_method", "touch")).lower()
-        target = self.click_point(anchor, points, dpi, method)
-        log.info("Pasting %r at %.1f pt, clicking %s (writing %s px, %d DPI)",
-                 answer, points, target, f"{writing_px:.0f}" if writing_px else "?", dpi)
+        method = str(self.cfg.get("caret_method", "select_tool")).lower()
+        # Switch OneNote to its Select tool first (remembering the pen in use),
+        # so placing the cursor leaves no dot and no touch handle.
+        tools, previous_tool, select_on = None, None, False
+        if method == "select_tool" and self.cfg.get("click_to_place_caret", True):
+            try:
+                from onenote_tools import OneNoteTools
+                tools = OneNoteTools()
+                previous_tool = tools.current_tool()
+                select_on = tools.select_mode()
+            except Exception:
+                log.debug("OneNote tool switching unavailable", exc_info=True)
+        how_planned = "click" if select_on or method == "click" else "touch"
+        target = self.click_point(anchor, points, dpi, how_planned)
+        log.info("Pasting %r at %.1f pt, %s at %s (writing %s px, %d DPI%s)",
+                 answer, points, how_planned, target, f"{writing_px:.0f}" if writing_px else "?", dpi,
+                 f", pen {previous_tool!r}" if previous_tool else "")
         original_cursor = restore_to if restore_to is not None else anchor
         try:
-            how = self._place_caret(target) if self.cfg.get("click_to_place_caret", True) else "none"
+            how = self._place_caret(target, select_on) if self.cfg.get("click_to_place_caret", True) else "none"
 
             if output_mode == "ink_image":
                 image = self._render_ink_image(answer, size_px=round(points * dpi / 72.0))
@@ -350,6 +363,11 @@ class Inserter:
             log.exception("Insertion failed")
             return False
         finally:
+            if tools is not None and previous_tool:
+                if tools.restore(previous_tool):
+                    log.info("Switched OneNote back to %r", previous_tool)
+                else:
+                    log.warning("Could not switch OneNote back to %r", previous_tool)
             if self.cfg.get("restore_cursor", True):
                 try:
                     self._move(original_cursor)
@@ -357,16 +375,20 @@ class Inserter:
                     pass
 
     # ----------------------------------------------------------------- caret
-    def _place_caret(self, target: tuple[int, int]) -> str:
-        """Put OneNote's cursor at *target* without leaving an ink dot.
+    def _place_caret(self, target: tuple[int, int], select_mode_on: bool = False) -> str:
+        """Put OneNote's cursor at *target* without leaving a mark.
 
-        A mouse click while a pen tool is active draws a dot; a touch tap just
-        places the cursor. InkEquals never presses undo: it cannot tell its own
-        mark from the user's last stroke reliably, and undoing the wrong one
-        erases the user's writing. Returns how the cursor was placed.
+        With OneNote's Select tool on (see onenote_tools), a plain mouse click
+        just places the cursor. Otherwise a mouse click under a pen draws a dot,
+        so a touch tap is used instead (it shows a touch handle until the paste).
+        InkEquals never presses undo: it cannot tell its own mark from the
+        user's last stroke reliably. Returns how the cursor was placed.
         """
-        method = str(self.cfg.get("caret_method", "touch")).lower()
-        if method == "touch" and _inject_touch_tap(target):
+        method = str(self.cfg.get("caret_method", "select_tool")).lower()
+        if select_mode_on or method == "click":
+            self._click(target)
+            how = "click"
+        elif _inject_touch_tap(target):
             how = "touch"
         else:
             self._click(target)
