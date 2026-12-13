@@ -305,6 +305,8 @@ class PointerListener:
                 continue
             moved = last is not None and here != last
             last = here
+            if self._raw is not None and time.monotonic() - self._raw.last_report < 5:
+                continue  # the pen moves the pointer without mouse events: that is normal
             if self.hook_seems_dead(moved, time.monotonic()):
                 self.restarts += 1
                 log.warning("Pen/mouse events stopped arriving (Windows dropped the hook); "

@@ -110,31 +110,59 @@ class OneNoteTools:
             log.debug("Could not switch OneNote to its Select tool", exc_info=True)
         return False
 
-    def restore(self, name: str | None) -> bool:
+    def _select_is_on(self) -> bool | None:
+        """Whether OneNote's Select tool is on (None if the button is not found)."""
+        uia, t = self._client()
+        scope = self._toolbar()
+        if scope is None:
+            return None
+        for name in SELECT_BUTTON_NAMES:
+            button = scope.FindFirst(t.TreeScope_Descendants, uia.CreatePropertyCondition(UIA_NAME, name))
+            raw = button.GetCurrentPattern(t.UIA_TogglePatternId) if button else None
+            if raw:
+                return raw.QueryInterface(t.IUIAutomationTogglePattern).CurrentToggleState == 1
+        return None
+
+    def _press(self, element, pattern) -> None:
+        _uia, t = self._client()
+        raw = element.GetCurrentPattern(t.UIA_InvokePatternId)
+        if raw:
+            raw.QueryInterface(t.IUIAutomationInvokePattern).Invoke()
+        else:
+            pattern.Select()
+
+    def restore(self, name: str | None, attempts: int = 4) -> bool:
         """Switch back to the tool called *name*, as if its button were pressed.
 
-        Turning Select on deselects the pen, so the pen's button is pressed
-        (Invoke) to bring it back - which also turns Select off. A pen that is
-        already selected is left alone: pressing it again would deselect it.
-        True when *name* is the selected tool afterwards.
+        Done only when the pen is selected AND Select is off - OneNote can
+        report the pen as selected while Select is still on, right after a
+        paste. Pressing an unselected pen brings it back; a pen that shows as
+        selected while Select is on is pressed twice (off, then on). Retries,
+        because OneNote finishes the paste asynchronously.
         """
         if not name:
             return False
+        for attempt in range(attempts):
+            try:
+                scope = self._toolbar()
+                if scope is None:
+                    return False
+                match = next(((e, p) for e, p in self._tools(scope) if e.CurrentName == name), None)
+                if match is None:
+                    return False
+                element, pattern = match
+                select_on = self._select_is_on()
+                if pattern.CurrentIsSelected and not select_on:
+                    return True
+                if pattern.CurrentIsSelected:
+                    self._press(element, pattern)      # deselect ...
+                    time.sleep(0.08)
+                self._press(element, pattern)          # ... and select again
+            except Exception:
+                log.debug("Restoring OneNote tool %r failed (attempt %d)", name, attempt + 1, exc_info=True)
+            time.sleep(0.15)
         try:
-            _uia, t = self._client()
-            scope = self._toolbar()
-            if scope is None:
-                return False
-            for element, pattern in self._tools(scope):
-                if element.CurrentName != name:
-                    continue
-                if not pattern.CurrentIsSelected:
-                    raw = element.GetCurrentPattern(t.UIA_InvokePatternId)
-                    if raw:
-                        raw.QueryInterface(t.IUIAutomationInvokePattern).Invoke()
-                    else:
-                        pattern.Select()
-                return bool(pattern.CurrentIsSelected)
+            match = next(((e, p) for e, p in self._tools(self._toolbar()) if e.CurrentName == name), None)
+            return bool(match and match[1].CurrentIsSelected and not self._select_is_on())
         except Exception:
-            log.debug("Could not restore OneNote tool %r", name, exc_info=True)
-        return False
+            return False
